@@ -35,6 +35,7 @@ const view = (c: ReturnType<typeof getMerchantConfig>) => ({
   brandName: c.brandName,
   webhookUrl: c.webhookUrl,
   webhookSecretIsExample: isExampleWebhookSecret(c.webhookSecret),
+  webhookSecretUnreadable: c.webhookSecretUnreadable,
   upiIdReady: c.primaryVpa.toLowerCase() !== PLACEHOLDER_VPA,
   paymentTtlMs: c.paymentTtlMs,
   updatedAt: c.updatedAt,

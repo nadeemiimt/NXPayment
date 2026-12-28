@@ -1,0 +1,30 @@
+{
+  "name": "@nxpayment/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Opens NXPayment in its own window and runs it in the background",
+  "main": "main.cjs",
+  "author": "NXPayment",
+  "scripts": {
+    "start": "electron .",
+    "pack:mac": "electron-builder --mac --publish never",
+    "pack:win": "electron-builder --win --publish never"
+  },
+  "build": {
+    "appId": "com.nxpayment.merchant",
+    "productName": "NXPayment",
+    "npmRebuild": false,
+    "files": ["main.cjs"],
+    "mac": {
+      "category": "public.app-category.business",
+      "target": ["dmg", "zip"],
+      "identity": null
+    },
+    "win": { "target": ["portable", "nsis"] },
+    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true }
+  },
+  "devDependencies": {
+    "electron": "33.4.11",
+    "electron-builder": "25.1.8"
+  }
+}

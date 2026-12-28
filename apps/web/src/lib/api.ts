@@ -33,6 +33,10 @@ export interface Payment {
   updatedAt: string;
   expiresAt: string;
   confirmedAt: string | null;
+  method?: "upi" | "cash" | "card_counter";
+  riskScore?: number;
+  payCode?: string | null;
+  discountPaise?: number;
 }
 
 export interface MerchantConfig {
@@ -41,6 +45,7 @@ export interface MerchantConfig {
   brandName: string;
   webhookUrl: string | null;
   webhookSecretIsExample: boolean;
+  webhookSecretUnreadable?: boolean;
   /** False while the install still has the example UPI ID. */
   upiIdReady: boolean;
   paymentTtlMs: number;
@@ -52,6 +57,9 @@ export interface CheckoutConfig {
   brandName: string;
   receivingVpa: string;
   ready: boolean;
+  logoUrl?: string | null;
+  hideNxChrome?: boolean;
+  phoneCheckRequired?: boolean;
 }
 
 export interface AuthStatus {
@@ -67,6 +75,7 @@ export interface Device {
   label: string;
   createdAt: string;
   lastSeenAt: string;
+  smsLastSeenAt?: string | null;
   current: boolean;
 }
 
@@ -112,12 +121,47 @@ export interface Shop {
 export interface ConfirmAssist {
   paymentId: string;
   creditId: string | null;
-  score: number;
-  confidence: "high" | "medium" | "low" | "none";
-  reasons: string[];
-  sameAmountCollision: boolean;
+  confidence: "high" | "medium" | "none";
+  message: string;
   sameAmountCount: number;
   recommendConfirm: boolean;
+}
+
+export interface MerchantAlert {
+  id: string;
+  kind: string;
+  severity: "info" | "warning" | "critical";
+  title: string;
+  body: string | null;
+  paymentId: string | null;
+  createdAt: string;
+}
+
+export interface AutoConfirmStatus {
+  settings: {
+    autoConfirm: boolean;
+    trustedSenders: string[];
+    onePaymentAtATime: boolean;
+    hideNxChrome: boolean;
+    phoneCheck: boolean;
+  };
+  gmail: {
+    appReady: boolean;
+    clientIdLast4: string | null;
+    redirectUri: string;
+    connected: boolean;
+    email: string | null;
+    lastCheckedAt: string | null;
+    error: string | null;
+  };
+  phones: Array<{ id: string; name: string; lastSeenAt: string | null }>;
+  whatsapp: {
+    connected: boolean;
+    tokenLast4: string | null;
+    templateName: string;
+    templateLang: string;
+  };
+  webhookSecret: { set: boolean; last4: string | null; source: string };
 }
 
 export interface PendingAssistRow {
@@ -432,6 +476,7 @@ export const api = {
     idempotencyKey?: string;
     confirmDuplicate?: boolean;
     shopId?: string;
+    phonePass?: string;
   }) =>
     request<{ payment: Payment }>("/api/payments", {
       method: "POST",
@@ -478,6 +523,31 @@ export const api = {
     ),
   getWebhookSecret: () => request<{ secret: string }>("/api/merchant/webhook-secret"),
   rotateWebhookSecret: () => post<{ secret: string }>("/api/merchant/webhook-secret/rotate"),
+  payInPerson: (id: string, method: "cash" | "card_counter") =>
+    post<{ payment: Payment }>(`/api/payments/${id}/pay-in-person`, { method }),
+  getAutoConfirm: () => request<AutoConfirmStatus>("/api/merchant/matching"),
+  updateAutoConfirm: (body: Partial<AutoConfirmStatus["settings"]>) =>
+    put<AutoConfirmStatus>("/api/merchant/matching", body),
+  connectGmail: () => post<{ url: string }>("/api/merchant/gmail/connect"),
+  checkGmail: () => post<AutoConfirmStatus>("/api/merchant/gmail/check"),
+  disconnectGmail: () => post<AutoConfirmStatus>("/api/merchant/gmail/disconnect"),
+  removeGoogleApp: () => request<AutoConfirmStatus>("/api/merchant/gmail/app", { method: "DELETE" }),
+  saveGoogleApp: (body: { clientId?: string; clientSecret?: string; json?: string }) =>
+    put<AutoConfirmStatus>("/api/merchant/gmail/app", body),
+  connectWhatsApp: (body: {
+    token?: string;
+    phoneId?: string;
+    templateName?: string;
+    templateLang?: string;
+  }) => put<AutoConfirmStatus>("/api/merchant/whatsapp", body),
+  disconnectWhatsApp: () => request<AutoConfirmStatus>("/api/merchant/whatsapp", { method: "DELETE" }),
+  invitePayment: (id: string, phone: string) =>
+    post<{ sent: boolean; shareUrl: string }>(`/api/merchant/payments/${id}/whatsapp`, { phone }),
+  listAlerts: () => request<{ alerts: MerchantAlert[]; toReview: number }>("/api/merchant/alerts"),
+  dismissAlerts: (id?: string) => post<{ alerts: MerchantAlert[]; toReview: number }>("/api/merchant/alerts/dismiss", { id }),
+  sendPhoneCode: (phone: string) => post<{ challengeId: string }>("/api/public/phone-check/send", { phone }),
+  verifyPhoneCode: (challengeId: string, code: string) =>
+    post<{ phonePass: string }>("/api/public/phone-check/verify", { challengeId, code }),
 
   getStorage: () => request<{ storage: StorageSettings }>("/api/merchant/storage"),
   updateStorage: (body: {
@@ -714,6 +784,7 @@ export interface Receipt {
   merchantOrderId: string | null;
   receivingVpa: string;
   utr: string | null;
+  paidBy: string | null;
   discountPaise: number;
   upiRef: string | null;
   gst: {

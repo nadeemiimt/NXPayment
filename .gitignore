@@ -2,9 +2,13 @@ node_modules/
 .next/
 dist/
 data/
+.local/
+client_secret*.json
 .env
+*.key
 *.log
 .DS_Store
+apps/desktop/package-lock.json
 apps/mobile/.dart_tool/
 apps/mobile/build/
 apps/mobile/.flutter-plugins

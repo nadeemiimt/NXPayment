@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { config } from "../config.js";
+import { migrateRestoredFeatures } from "./migrate-restored.js";
 
 export type Db = Database.Database;
 
@@ -39,7 +40,7 @@ function hasColumn(database: Db, table: string, column: string): boolean {
   return cols.some((c) => c.name === column);
 }
 
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 function hasTable(database: Db, name: string): boolean {
   return !!database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
@@ -406,7 +407,8 @@ function migrate(database: Db) {
       label TEXT NOT NULL,
       created_at TEXT NOT NULL,
       last_seen_at TEXT NOT NULL,
-      expires_at TEXT NOT NULL
+      expires_at TEXT NOT NULL,
+      sms_last_seen_at TEXT
     );
   `);
 
@@ -537,6 +539,8 @@ function migrate(database: Db) {
       )
       .run(shopName, now, config.displayName, shopName);
   }
+
+  migrateRestoredFeatures(database);
 
   database
     .prepare(

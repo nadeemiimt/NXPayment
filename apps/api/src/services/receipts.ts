@@ -48,6 +48,7 @@ export interface ReceiptDto {
   receivingVpa: string;
   /** Bank reference of the credit it was matched to, if any. */
   utr: string | null;
+  paidBy: string | null;
   discountPaise: number;
   upiRef: string | null;
   gst: {
@@ -119,6 +120,7 @@ interface PaymentReceiptRow {
   igst_paise: number | null;
   gst_rate_percent: number | null;
   discount_paise: number;
+  method: string;
 }
 
 export function buildReceipt(paymentId: string): ReceiptDto | null {
@@ -228,6 +230,9 @@ export function buildReceipt(paymentId: string): ReceiptDto | null {
   }
   textLines.push(moneyLine("TOTAL", row.amount_paise, width));
   textLines.push(`UPI: ${row.receiving_vpa}`.slice(0, width));
+  const paidBy =
+    row.method === "cash" ? "Paid by cash" : row.method === "card_counter" ? "Paid by card" : null;
+  if (paidBy) textLines.push(paidBy);
   if (utr) textLines.push(`UTR: ${utr}`.slice(0, width));
   textLines.push(separator(width));
   const thanks = settings.thankYouText || "Thank you! Visit again.";
@@ -246,6 +251,7 @@ export function buildReceipt(paymentId: string): ReceiptDto | null {
     merchantOrderId: row.merchant_order_id,
     receivingVpa: row.receiving_vpa,
     utr,
+    paidBy,
     discountPaise: row.discount_paise,
     upiRef: row.id,
     gst,

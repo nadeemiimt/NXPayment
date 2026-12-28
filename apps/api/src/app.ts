@@ -5,6 +5,7 @@ import { config } from "./config.js";
 import { getDb } from "./db/schema.js";
 import { installAccessControl, withAccess, type Access } from "./lib/access.js";
 import { agentRoutes } from "./routes/agent.js";
+import { autoConfirmRoutes } from "./routes/auto-confirm.js";
 import { authRoutes } from "./routes/auth.js";
 import { displayRoutes } from "./routes/display.js";
 import { loyaltyRoutes } from "./routes/loyalty.js";
@@ -14,6 +15,7 @@ import { receiptRoutes } from "./routes/receipts.js";
 import { reportRoutes } from "./routes/reports.js";
 import { shopRoutes } from "./routes/shops.js";
 import { storageRoutes } from "./routes/storage.js";
+import { verifiedCallerRoutes } from "./routes/verified-callers.js";
 import { AuthError } from "./services/auth.js";
 
 /** Customer phone numbers and search text must not end up in log files. */
@@ -23,7 +25,7 @@ function loggedUrl(url: string): string {
 
 /** Build the app without listening, so tests can use it too. */
 export async function buildApp(opts?: {
-  logger?: boolean;
+  logger?: boolean | object;
   /** Called for each route with the access level it ended up with. */
   onRoute?: (route: { method: string; url: string; access: Access }) => void;
   /** Add routes before the app is sealed. */
@@ -33,7 +35,9 @@ export async function buildApp(opts?: {
     logger:
       opts?.logger === false
         ? false
-        : { serializers: { req: (req) => ({ method: req.method, url: loggedUrl(req.url), ip: req.ip }) } },
+        : opts?.logger && typeof opts.logger === "object"
+          ? opts.logger
+          : { serializers: { req: (req) => ({ method: req.method, url: loggedUrl(req.url), ip: req.ip }) } },
   });
 
   await app.register(cors, {
@@ -86,6 +90,8 @@ export async function buildApp(opts?: {
   await app.register(withAccess("owner", reportRoutes));
   await app.register(withAccess("staff", receiptRoutes));
   await app.register(withAccess("staff", loyaltyRoutes));
+  await app.register(withAccess("owner", autoConfirmRoutes));
+  await app.register(withAccess("public", verifiedCallerRoutes));
 
   await opts?.extend?.(app);
 

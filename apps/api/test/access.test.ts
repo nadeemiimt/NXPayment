@@ -143,6 +143,9 @@ describe("every route", () => {
     "POST /api/payments",
     "GET /api/payments/:id",
     "GET /api/display/:code",
+    "GET /api/oauth/google/callback",
+    "POST /api/public/phone-check/send",
+    "POST /api/public/phone-check/verify",
   ];
   const list = () => routes.filter((r) => r.method !== "HEAD" && r.method !== "OPTIONS");
 

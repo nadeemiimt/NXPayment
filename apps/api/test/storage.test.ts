@@ -22,7 +22,7 @@ before(async () => {
   s.close();
 });
 beforeEach(() => {
-  dir = freshDb();
+  dir = freshDb().dir;
   live = path.join(dir, "shop.sqlite");
   backup = path.join(dir, "usb", "backup.sqlite");
 });

@@ -130,6 +130,11 @@ export default function BackupPage() {
               ))}
             </Row>
           )}
+          <Row label="Encryption key">
+            This backup does not include the key file next to the database. Copy that file, or SECRETS_KEY, with
+            the database. Restoring on a new computer without the key cannot read Gmail, WhatsApp or webhook
+            secrets.
+          </Row>
           <Row label="To restore">
             Stop NXPayment, then run <code>npm run restore -- /path/to/backup.sqlite</code> in its folder. The
             current data is kept beside it.

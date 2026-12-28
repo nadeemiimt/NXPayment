@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { config } from "../config.js";
 import { getDb } from "../db/schema.js";
+import { getSecret, secretUnreadable, setSecret } from "./secret-store.js";
 import { getActiveShop, getShop, listShops, updateShop } from "./shops.js";
 
 export interface MerchantConfigRow {
@@ -28,7 +29,8 @@ export function getMerchantConfig() {
     accentColor: row.accent_color,
     logoUrl: row.logo_url,
     webhookUrl: row.webhook_url,
-    webhookSecret: row.webhook_secret,
+    webhookSecret: getSecret("WEBHOOK_SECRET") || row.webhook_secret || "",
+    webhookSecretUnreadable: secretUnreadable("WEBHOOK_SECRET"),
     paymentTtlMs: config.paymentTtlMs,
     updatedAt: row.updated_at,
   };
@@ -81,9 +83,10 @@ export function updateMerchantConfig(input: {
 }
 
 export function rotateWebhookSecret() {
+  setSecret("WEBHOOK_SECRET", randomBytes(24).toString("hex"));
   getDb()
-    .prepare("UPDATE merchant_config SET webhook_secret = ?, updated_at = ? WHERE id = 1")
-    .run(randomBytes(24).toString("hex"), new Date().toISOString());
+    .prepare("UPDATE merchant_config SET webhook_secret = '', updated_at = ? WHERE id = 1")
+    .run(new Date().toISOString());
   return getMerchantConfig();
 }
 

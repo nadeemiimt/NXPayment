@@ -8,6 +8,8 @@ import { api } from "@/lib/api";
 import { useRole } from "@/components/auth-gate";
 import { ShopSwitcher } from "@/components/shop-switcher";
 
+export const ALERTS_CHANGED = "nx-alerts-changed";
+
 interface NavLink {
   href: string;
   label: string;
@@ -23,6 +25,7 @@ const links: NavLink[] = [
   { href: "/merchant/payments", label: "Payments", staff: true, daily: true },
   { href: "/merchant/inventory", label: "Inventory", staff: true, daily: true },
   { href: "/merchant/reports", label: "Reports", daily: true },
+  { href: "/merchant/alerts", label: "Alerts", staff: true },
   { href: "/merchant/loyalty", label: "Loyalty", staff: true },
   { href: "/merchant/insights", label: "Insights" },
   { href: "/merchant/tally", label: "Tally" },

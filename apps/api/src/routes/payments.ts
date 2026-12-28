@@ -2,17 +2,20 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { clientIp } from "../lib/access.js";
 import { RateLimiter } from "../lib/rate-limit.js";
-import { getPendingWithAssists } from "../services/confirm-assist.js";
-import { CreditError, recordObservedCredit } from "../services/credits.js";
+import { getAutoConfirmSettings, isPhoneCheckRequired } from "../services/auto-confirm-settings.js";
+import { getPendingWithAssists, recordObservedCredit, CreditError } from "../services/credits.js";
+import { releasePhonePass, usePhonePass } from "../services/whatsapp.js";
 import { getMerchantConfig, resolveReceivingVpa } from "../services/merchant.js";
 import {
   IdempotencyMismatchError,
+  PaymentInProgressError,
   PaymentStateError,
   SameAmountInProgressError,
   UpiIdMissingError,
   cancelPayment,
   createPayment,
   getPayment,
+  settleInPerson,
   listPayments,
   listPendingConfirms,
   merchantConfirm,
@@ -34,6 +37,7 @@ const createSchema = z.object({
   idempotencyKey: z.string().min(8).max(128).optional(),
   confirmDuplicate: z.boolean().optional(),
   shopId: z.string().min(1).optional(),
+  phonePass: z.string().max(128).optional(),
 });
 
 function actionFailed(reply: FastifyReply, error: string, err: unknown) {
@@ -49,11 +53,15 @@ export async function paymentRoutes(app: FastifyInstance) {
   /** Buyers open these pages without a login, so this shows only what a QR already shows. */
   app.get("/api/checkout/config", PUBLIC, async () => {
     const receiving = resolveReceivingVpa();
+    const settings = getAutoConfirmSettings();
     return {
       shopName: receiving.name,
       brandName: getMerchantConfig().brandName,
       receivingVpa: receiving.vpa,
       ready: receiving.vpa.toLowerCase() !== PLACEHOLDER_VPA,
+      logoUrl: getMerchantConfig().logoUrl,
+      hideNxChrome: settings.hideNxChrome,
+      phoneCheckRequired: isPhoneCheckRequired(),
     };
   });
 
@@ -69,18 +77,36 @@ export async function paymentRoutes(app: FastifyInstance) {
     if (!parsed.success) {
       return reply.code(400).send({ error: "invalid_body", details: parsed.error.flatten() });
     }
+    const phonePass = parsed.data.phonePass ?? "";
+    if (!req.session && isPhoneCheckRequired()) {
+      if (!phonePass || !usePhonePass(phonePass)) {
+        return reply.code(403).send({
+          error: "phone_check_required",
+          message: "Check the customer's number first.",
+        });
+      }
+    }
     try {
+      const { phonePass: _pass, ...paymentInput } = parsed.data;
       const payment = await createPayment({
-        ...parsed.data,
+        ...paymentInput,
         shopId: parsed.data.shopId ?? getActiveShop()?.id ?? null,
       });
       return reply.code(201).send({ payment: req.session ? payment : toPublicPayment(payment) });
     } catch (err) {
+      if (phonePass) releasePhonePass(phonePass);
+      if (err instanceof PaymentInProgressError) {
+        return reply.code(409).send({
+          error: err.code,
+          message: "Another payment is in progress. Confirm to start this one anyway.",
+          existing: req.session ? err.existing : [],
+          requireConfirmDuplicate: true,
+        });
+      }
       if (err instanceof SameAmountInProgressError) {
         return reply.code(409).send({
-          error: "same_amount_in_progress",
-          message:
-            "A payment with this amount is already in progress. Confirm to start another.",
+          error: err.code,
+          message: "A payment with this amount is already in progress. Confirm to start another.",
           existing: req.session ? err.existing : [],
           requireConfirmDuplicate: true,
         });
@@ -136,7 +162,7 @@ export async function paymentRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: "invalid_body", details: parsed.error.flatten() });
     }
     try {
-      const credit = recordObservedCredit(parsed.data);
+      const credit = await recordObservedCredit(parsed.data);
       return reply.code(201).send({ credit, assist: getPendingWithAssists() });
     } catch (err) {
       if (!(err instanceof CreditError)) throw err;
@@ -149,6 +175,17 @@ export async function paymentRoutes(app: FastifyInstance) {
     const payment = getPayment(id);
     if (!payment) return reply.code(404).send({ error: "not_found", message: "Payment not found" });
     return { payment: req.session ? payment : toPublicPayment(payment) };
+  });
+
+  app.post("/api/payments/:id/pay-in-person", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = z.object({ method: z.enum(["cash", "card_counter"]) }).safeParse(req.body);
+    if (!body.success) return reply.code(400).send({ error: "invalid_body", details: body.error.flatten() });
+    try {
+      return { payment: await settleInPerson(id, body.data.method) };
+    } catch (err) {
+      return actionFailed(reply, "confirm_failed", err);
+    }
   });
 
   app.post("/api/payments/:id/confirm", async (req, reply) => {

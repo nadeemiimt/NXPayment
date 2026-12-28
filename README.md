@@ -31,13 +31,15 @@ No `.env` file is needed. To change ports or the payment time limit, copy `deplo
 
 ### Upgrading an older install
 
-Stop NXPayment, update the code, then run `npm install` and `npm start`. The first start copies the database to `<database>.before-v6` and upgrades it; sales, stock and settings are kept. You then set the owner password on that computer. Until you do, other devices cannot set it.
+Stop NXPayment, update the code, then run `npm install` and `npm start`. The first start copies the database to `<database>.before-v7` and upgrades it; sales, stock and settings are kept. You then set the owner password on that computer. Until you do, other devices cannot set it.
+
+If that database was encrypted with the old `ADMIN_TOKEN`, leave that value in `.env` for this first start only. NXPayment reads the saved secrets once and writes them again under `SECRETS_KEY`, or under the key file next to the database when `SECRETS_KEY` is empty. Remove `ADMIN_TOKEN` after that start. The backup does not include the key file: copy it, or `SECRETS_KEY`, with the database.
 
 ### Phones and counter displays
 
 NXPayment answers only on its own computer until you turn on **Devices → Network access**. That opens port 4380 on the shop's Wi-Fi.
 
-- **Phone:** tap **Connect cashier phone** or **Connect my own phone** and scan the QR. It works once and for 10 minutes.
+- **Phone:** tap **Connect cashier phone** or **Connect my own phone** and scan the QR. It works once and for 10 minutes. The Android app can also read bank SMS with that same login. There is no second key. iPhones cannot read SMS; use Gmail from Setup instead.
 - **Counter display:** tap **New display** and scan the QR with the tablet that faces the customer. It needs no login and shows only the amount and the UPI QR.
 - **Cashier PIN:** a cashier can sell, confirm and print, but cannot see costs or reports or change the UPI ID, shops or backup.
 - Log out a lost phone from the same page.
@@ -50,7 +52,7 @@ On the shop computer, run `npm run reset-login`, then open the merchant page and
 
 ### Backup and restore
 
-In **Backup**, enter a path on a USB drive or another disk. NXPayment then copies the database every 5 minutes, checks each copy, and keeps recent daily copies. Home shows a warning when a backup fails.
+In **Backup**, enter a path on a USB drive or another disk. NXPayment then copies the database every 5 minutes, checks each copy, and keeps recent daily copies. Home shows a warning when a backup fails. The copy does not include the encryption key file next to the database. Copy that file, or `SECRETS_KEY`, as well. Without it, a restore cannot read Gmail, WhatsApp or webhook secrets.
 
 To restore, stop NXPayment and run:
 
@@ -71,12 +73,14 @@ The web app is on `localhost:4321`. The first login asks for a setup code, which
 
 ## How it behaves
 
-- **Confirming is manual.** Only a login can confirm. The Confirm page can suggest a match when you enter a bank credit; it never confirms by itself.
+- **Confirming.** You confirm each payment yourself. After Gmail or the phone app is connected, Setup can turn on **Confirm payments automatically**. That runs only when exactly one open payment matches. Two possible matches stay for you to choose. **Mark as paid** on Payments covers money that arrived after a payment closed, and puts stock and points back on that sale.
+- **Same amount from outside.** Most bank alerts do not name who paid or include a note. The same amount sent outside NXPayment, while one checkout is waiting, can be taken as that checkout. The UPI note always starts with an NX code. When the alert includes that code, the match is that payment. A different code is not confirmed automatically. Setup says this next to the switch.
+- **One payment at a time** is off. Turn it on in Setup when the next sale should wait until the open one is finished.
+- **Same amount.** Starting a second open payment of the same amount to the same UPI ID asks first, because the two look alike in bank messages that have no NX code.
 - **Time limit.** A payment closes after 5 minutes (`PAYMENT_TTL_MS`), and its stock and points are given back. If the money arrived anyway, use **Mark as paid** in Payments.
-- **Same amount.** Starting a second open payment of the same amount to the same UPI ID asks first, because the two look alike in bank messages.
 - **Stock** is held while a sale is open. A sale below cost is stopped; below your minimum profit it warns or stops.
 - **GST** is fixed on each sale when it is confirmed. Reports use India time and a financial year from April. Shops without GST registration should set the rate to 0.
-- **Card payments** are not available. The provider registry in `apps/api` has places for card partners, which answer "not configured".
+- **Cash and card at the counter** are buttons on the sale page. They use the same confirm path as UPI, including stock, points and GST. Paying through a card company is not available.
 
 ## Shopping agents
 

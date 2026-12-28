@@ -95,6 +95,18 @@ export default function SalePage() {
           <Button size="lg" className="mt-5 w-full" disabled={busy} onClick={() => act(() => api.confirm(payment.id))}>
             Money received — confirm
           </Button>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <Button variant="outline" disabled={busy} onClick={() => act(() => api.payInPerson(payment.id, "cash"))}>
+              Paid in cash
+            </Button>
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => act(() => api.payInPerson(payment.id, "card_counter"))}
+            >
+              Paid by card
+            </Button>
+          </div>
           <p className="mt-2 text-xs text-[var(--nx-muted)]">
             Tap only after your bank or UPI app shows {formatInr(payment.amountPaise)}.
           </p>

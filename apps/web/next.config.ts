@@ -8,7 +8,14 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${api}/api/:path*` }];
   },
-  allowedDevOrigins: ["127.0.0.1", "localhost"],
+  async redirects() {
+    return [
+      { source: "/merchant/tokens", destination: "/merchant/onboarding#auto-confirm", permanent: false },
+      { source: "/merchant/auto-confirm", destination: "/merchant/onboarding#auto-confirm", permanent: false },
+      { source: "/merchant/till", destination: "/merchant", permanent: false },
+    ];
+  },
+  allowedDevOrigins: ["127.0.0.1", "localhost", "192.168.*.*", "10.*.*.*"],
 };
 
 export default nextConfig;

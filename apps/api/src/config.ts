@@ -62,4 +62,17 @@ export const config = {
   circuitFailureThreshold: numberSetting(process.env.CIRCUIT_FAILURE_THRESHOLD, 5),
   circuitResetMs: numberSetting(process.env.CIRCUIT_RESET_MS, 30_000),
   storageBackupIntervalMs: numberSetting(process.env.STORAGE_BACKUP_INTERVAL_MS, 5 * 60 * 1000),
+  /** Present only so a database encrypted with the old ADMIN_TOKEN can be read once, then re-saved. */
+  legacyAdminToken: process.env.ADMIN_TOKEN ?? "",
+  /** Optional. When empty, a key file is created next to the database. */
+  secretsKey: process.env.SECRETS_KEY ?? "",
+  webUrl: (process.env.WEB_URL ?? `http://127.0.0.1:${webPort}`).replace(/\/$/, ""),
+  gmailRedirectUri:
+    process.env.GMAIL_REDIRECT_URI ||
+    `http://127.0.0.1:${Number(process.env.API_PORT ?? 3847)}/api/oauth/google/callback`,
+  gmailPollMs: Number(process.env.GMAIL_POLL_MS ?? 20_000),
+  googleAuthUrl: process.env.GOOGLE_AUTH_URL ?? "https://accounts.google.com/o/oauth2/v2/auth",
+  googleTokenUrl: process.env.GOOGLE_TOKEN_URL ?? "https://oauth2.googleapis.com/token",
+  gmailApiUrl: process.env.GMAIL_API_URL ?? "https://gmail.googleapis.com/gmail/v1",
+  metaGraphUrl: process.env.META_GRAPH_URL ?? "https://graph.facebook.com/v21.0",
 };

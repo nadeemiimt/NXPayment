@@ -5,7 +5,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import Database from "better-sqlite3";
 import { buildApp } from "../src/app.js";
-import { getDb, resetDbForTests } from "../src/db/schema.js";
+import { getDb, resetDbForTests, SCHEMA_VERSION } from "../src/db/schema.js";
 import { getMerchantConfig } from "../src/services/merchant.js";
 import { getActiveShop } from "../src/services/shops.js";
 
@@ -23,7 +23,7 @@ function snapshot(db: Database.Database): Record<string, Row[]> {
 }
 
 describe("upgrading an older database", () => {
-  for (const file of fs.readdirSync(fixtures).filter((f) => f.endsWith(".sql"))) {
+  for (const file of fs.readdirSync(fixtures).filter((f) => f.endsWith(".sql") && !f.startsWith("db-from-"))) {
     it(`keeps every row of ${file}`, async () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nxp-old-"));
       const dbPath = path.join(dir, "shop.sqlite");
@@ -43,6 +43,8 @@ describe("upgrading an older database", () => {
             if (col === "webhook_secret") continue;
             // A single shop takes the name given in Setup.
             if (table === "shops" && (col === "name" || col === "updated_at")) continue;
+            // Payments with no shop are attached to the default shop so reports still count them.
+            if (table === "payments" && col === "shop_id" && (value == null || value === "")) continue;
             assert.deepEqual(after[table]![i]![col], value, `${table}.${col}`);
           }
         });
@@ -51,7 +53,7 @@ describe("upgrading an older database", () => {
       assert.deepEqual(getDb().pragma("foreign_key_check"), []);
       assert.ok(!getMerchantConfig().webhookSecret.includes("webhook-secret"));
 
-      const copy = new Database(`${dbPath}.before-v6`, { readonly: true });
+      const copy = new Database(`${dbPath}.before-v${SCHEMA_VERSION}`, { readonly: true });
       assert.deepEqual(snapshot(copy), before);
       copy.close();
 
@@ -72,7 +74,12 @@ describe("upgrading an older database", () => {
       if (shopNames.length === 1) assert.equal(shopNames[0]!.name, getMerchantConfig().displayName);
 
       const vpa = getMerchantConfig().primaryVpa;
-      const sale = await app.inject({ method: "POST", url: "/api/payments", payload: { amountPaise: 31_337 } });
+      const sale = await app.inject({
+        method: "POST",
+        url: "/api/payments",
+        headers: { origin: "http://127.0.0.1:4321" },
+        payload: { amountPaise: 31_337, confirmDuplicate: true },
+      });
       if (vpa === "merchant@upi") assert.equal(sale.json().error, "upi_id_missing");
       else {
         const { payment } = sale.json();

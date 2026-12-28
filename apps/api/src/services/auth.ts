@@ -11,6 +11,8 @@ export interface Session {
   createdAt: string;
   lastSeenAt: string;
   expiresAt: string;
+  /** Set when this login has posted a bank SMS. */
+  smsLastSeenAt: string | null;
 }
 
 export class AuthError extends Error {
@@ -129,6 +131,7 @@ interface SessionRow {
   created_at: string;
   last_seen_at: string;
   expires_at: string;
+  sms_last_seen_at: string | null;
 }
 
 const toSession = (r: SessionRow): Session => ({
@@ -138,7 +141,14 @@ const toSession = (r: SessionRow): Session => ({
   createdAt: r.created_at,
   lastSeenAt: r.last_seen_at,
   expiresAt: r.expires_at,
+  smsLastSeenAt: r.sms_last_seen_at ?? null,
 });
+
+export function markReadingSms(sessionId: string): void {
+  getDb()
+    .prepare(`UPDATE auth_sessions SET sms_last_seen_at = ? WHERE id = ?`)
+    .run(new Date().toISOString(), sessionId);
+}
 
 export function createSession(role: Role, label: string): { token: string; session: Session } {
   const token = randomBytes(32).toString("base64url");
@@ -152,12 +162,13 @@ export function createSession(role: Role, label: string): { token: string; sessi
     created_at: iso,
     last_seen_at: iso,
     expires_at: new Date(now + SESSION_MS).toISOString(),
+    sms_last_seen_at: null,
   };
   const db = getDb();
   db.prepare("DELETE FROM auth_sessions WHERE expires_at <= ?").run(iso);
   db.prepare(
-    `INSERT INTO auth_sessions (id, token_hash, role, label, created_at, last_seen_at, expires_at)
-     VALUES (@id, @token_hash, @role, @label, @created_at, @last_seen_at, @expires_at)`
+    `INSERT INTO auth_sessions (id, token_hash, role, label, created_at, last_seen_at, expires_at, sms_last_seen_at)
+     VALUES (@id, @token_hash, @role, @label, @created_at, @last_seen_at, @expires_at, @sms_last_seen_at)`
   ).run(row);
   return { token, session: toSession(row) };
 }

@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 const DAILY = ["Home", "Confirm", "Payments", "Inventory", "Reports"];
 const MORE: [label: string, path: string, heading: string][] = [
+  ["Alerts", "alerts", "Alerts"],
   ["Loyalty", "loyalty", "Loyalty"],
   ["Insights", "insights", "Insights"],
   ["Tally", "tally", "Tally"],

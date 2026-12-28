@@ -106,7 +106,7 @@ export async function agentRoutes(app: FastifyInstance) {
     } catch (err) {
       if (err instanceof SameAmountInProgressError) {
         return reply.code(409).send({
-          error: "same_amount_in_progress",
+          error: err.code,
           message: err.message,
           requireConfirmDuplicate: true,
         });

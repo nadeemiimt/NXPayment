@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/payment.dart';
 import '../services/api.dart';
+import '../services/bank_alerts.dart';
 import 'pending_screen.dart';
 import 'tally_screen.dart';
 
@@ -22,11 +23,17 @@ class _HomeScreenState extends State<HomeScreen> {
   int _pending = 0;
   Tally? _tally;
   String? _error;
+  bool _readSms = false;
 
   @override
   void initState() {
     super.initState();
     _refresh();
+    if (BankAlerts.isSupported) {
+      BankAlerts.status().then((s) {
+        if (mounted) setState(() => _readSms = s.paired);
+      }).catchError((_) {});
+    }
   }
 
   Future<void> _refresh() async {
@@ -124,6 +131,30 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               child: const Text('Open tally'),
             ),
+            if (BankAlerts.isSupported) ...[
+              const SizedBox(height: 12),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Read bank SMS on this phone'),
+                subtitle: const Text('Uses this login. No second key.'),
+                value: _readSms,
+                onChanged: (on) async {
+                  try {
+                    if (on) {
+                      await BankAlerts.enable(widget.api.session.baseUrl, widget.api.session.token);
+                      if (!mounted) return;
+                      final access = (await BankAlerts.status()).hasAccess;
+                      if (!access) await BankAlerts.openAccessSettings();
+                    } else {
+                      await BankAlerts.disable();
+                    }
+                    if (mounted) setState(() => _readSms = on);
+                  } catch (e) {
+                    if (mounted) setState(() => _error = '$e');
+                  }
+                },
+              ),
+            ],
           ],
         ),
       ),

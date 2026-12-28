@@ -2,6 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { mockEnv } from "./e2e/mock-providers.mjs";
 
 const ci = !!process.env.CI;
 // Away from 3847/4321/4380 on a developer's computer, where a real shop may be running.
@@ -9,11 +10,13 @@ const ci = !!process.env.CI;
 process.env.E2E_API_PORT ??= ci ? "3847" : "3947";
 process.env.E2E_WEB_PORT ??= ci ? "4321" : "4421";
 process.env.E2E_LAN_PORT ??= ci ? "4380" : "4480";
+process.env.E2E_MOCK_PORT ??= "3999";
 process.env.E2E_DIR ??= fs.mkdtempSync(path.join(os.tmpdir(), "nxpayment-e2e-"));
 
-const { E2E_API_PORT, E2E_WEB_PORT, E2E_LAN_PORT, E2E_DIR } = process.env;
+const { E2E_API_PORT, E2E_WEB_PORT, E2E_LAN_PORT, E2E_MOCK_PORT, E2E_DIR } = process.env;
 const API_URL = `http://127.0.0.1:${E2E_API_PORT}`;
 const WEB_URL = `http://127.0.0.1:${E2E_WEB_PORT}`;
+const MOCK_URL = `http://127.0.0.1:${E2E_MOCK_PORT}`;
 
 const env: NodeJS.ProcessEnv = {
   ...process.env,
@@ -28,6 +31,11 @@ const env: NodeJS.ProcessEnv = {
   MERCHANT_DISPLAY_NAME: "",
   WEBHOOK_SECRET: "",
   WEBHOOK_URL: "",
+  WEB_URL,
+  SECRETS_KEY: "e2e-secrets-key",
+  GMAIL_REDIRECT_URI: `${API_URL}/api/oauth/google/callback`,
+  GMAIL_POLL_MS: "1000",
+  ...mockEnv(MOCK_URL),
 };
 
 export default defineConfig({
@@ -56,6 +64,12 @@ export default defineConfig({
     },
   ],
   webServer: [
+    {
+      command: `node e2e/mock-providers.mjs ${E2E_MOCK_PORT}`,
+      url: `${MOCK_URL}/_test/health`,
+      reuseExistingServer: false,
+      timeout: 30_000,
+    },
     { command: "npm run start:api", url: `${API_URL}/health`, reuseExistingServer: false, timeout: 120_000, env },
     { command: "node scripts/e2e-web.mjs", url: WEB_URL, reuseExistingServer: false, timeout: 180_000, env },
   ],

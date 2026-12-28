@@ -9,6 +9,7 @@ import {
 import { copyText, formatDateTime } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { AutoConfirmSetup } from "@/components/setup/auto-confirm-setup";
 
 export default function OnboardingPage() {
   const [form, setForm] = useState({
@@ -140,7 +141,9 @@ export default function OnboardingPage() {
             placeholder="https://your.store/hooks/nxpayment"
           />
         </Field>
-        {saved?.webhookUrl && <WebhookSecret example={saved.webhookSecretIsExample} />}
+        {saved?.webhookUrl && (
+          <WebhookSecret example={saved.webhookSecretIsExample} unreadable={saved.webhookSecretUnreadable} />
+        )}
         {error && <p className="text-sm text-[#9B2C2C]">{error}</p>}
         {message && <p className="text-sm text-[var(--nx-accent)]">{message}</p>}
         <Button size="lg" disabled={loading} onClick={save}>
@@ -207,6 +210,8 @@ export default function OnboardingPage() {
         </div>
       </section>
 
+      <AutoConfirmSetup />
+
       {saved && (
         <p className="mt-6 text-xs text-[var(--nx-muted)]">
           A payment stays open for {Math.round(saved.paymentTtlMs / 60_000)} minutes. Last saved{" "}
@@ -218,7 +223,7 @@ export default function OnboardingPage() {
 }
 
 /** The other system checks this secret to know a webhook really came from this shop. */
-function WebhookSecret({ example }: { example: boolean }) {
+function WebhookSecret({ example, unreadable }: { example: boolean; unreadable?: boolean }) {
   const [secret, setSecret] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = (get: () => Promise<{ secret: string }>) =>
@@ -228,7 +233,13 @@ function WebhookSecret({ example }: { example: boolean }) {
 
   return (
     <div className="rounded-md bg-[var(--nx-mist)] p-3 text-sm">
-      {example && !secret && (
+      {unreadable && (
+        <p className="mb-2 text-[#9B2C2C]">
+          The signing key could not be read. Restore the key file next to the database, or set SECRETS_KEY, then
+          start again.
+        </p>
+      )}
+      {example && !secret && !unreadable && (
         <p className="mb-2 text-[#9B2C2C]">
           Your webhook uses the public example secret, so anyone could fake it. Make a new one and update
           your store.

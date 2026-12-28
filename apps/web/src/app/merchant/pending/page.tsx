@@ -7,14 +7,7 @@ import { usePoll } from "@/lib/use-poll";
 import { formatDateTime, formatInr, parseRupees } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-
-const REASONS: Record<string, string> = {
-  exact_amount: "same amount",
-  within_5m: "arrived within 5 minutes",
-  within_30m: "arrived within 30 minutes",
-  outside_window: "arrived much later",
-  utr_present: "has a UTR",
-};
+import { WhatsAppInvite } from "@/components/whatsapp-invite";
 
 function confidenceTone(c: string): string {
   if (c === "high") return "text-[#1B7A3D]";
@@ -141,22 +134,12 @@ export default function PendingPage() {
                 <p className="mt-2 text-sm text-[var(--nx-muted)]">
                   {p.note || p.merchantOrderId || p.id} · open until {formatDateTime(p.expiresAt)}
                 </p>
-                <p className={`mt-2 text-sm font-medium ${confidenceTone(assist.confidence)}`}>
-                  {assist.creditId
-                    ? `Match ${assist.confidence}${assist.recommendConfirm ? " · suggest confirm" : ""}`
-                    : "No matching credit logged"}
-                </p>
-                {assist.sameAmountCollision && (
-                  <p className="mt-1 text-sm text-[#9B2C2C]">
-                    {assist.sameAmountCount} open payments have this amount. Check the customer or the UTR
-                    before you confirm.
-                  </p>
+                <p className={`mt-2 text-sm font-medium ${confidenceTone(assist.confidence)}`}>{assist.message}</p>
+                {(p.riskScore ?? 0) >= 60 && (
+                  <p className="mt-1 text-sm text-[#9B2C2C]">This payment looks unusual. Check it before you confirm.</p>
                 )}
-                <p className="mt-1 text-xs text-[var(--nx-muted)]">
-                  {assist.reasons.flatMap((r) => REASONS[r] ?? []).join(" · ")}
-                </p>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <Button
                   size="lg"
                   disabled={busyId === p.id}
@@ -164,6 +147,7 @@ export default function PendingPage() {
                 >
                   Confirm & print
                 </Button>
+                <WhatsAppInvite payment={p} />
                 <Button
                   size="lg"
                   variant="danger"

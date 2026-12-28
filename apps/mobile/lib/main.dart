@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'screens/home_screen.dart';
 import 'screens/setup_screen.dart';
 import 'services/api.dart';
+import 'services/bank_alerts.dart';
 
 const _ink = Color(0xFF14201B);
 const _paper = Color(0xFFF3EFE6);
@@ -83,6 +84,9 @@ class _BootstrapState extends State<Bootstrap> {
   }
 
   Future<void> _onLoggedOut() async {
+    if (BankAlerts.isSupported) {
+      await BankAlerts.disable();
+    }
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('token');
     await prefs.remove('role');

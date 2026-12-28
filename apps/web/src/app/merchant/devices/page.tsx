@@ -219,7 +219,10 @@ export default function DevicesPage() {
                   {d.label} · {d.role}
                   {d.current ? " · this one" : ""}
                 </span>
-                <span className="block text-[var(--nx-muted)]">last used {formatDateTime(d.lastSeenAt)}</span>
+                <span className="block text-[var(--nx-muted)]">
+                  last used {formatDateTime(d.lastSeenAt)}
+                  {d.smsLastSeenAt ? ` · reads bank SMS, last ${formatDateTime(d.smsLastSeenAt)}` : ""}
+                </span>
               </span>
               {!d.current && (
                 <Button

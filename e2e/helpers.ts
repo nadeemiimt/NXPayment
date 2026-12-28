@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import os from "node:os";
 import path from "node:path";
 
@@ -6,10 +6,20 @@ export const OWNER_PASSWORD = "e2e owner password";
 export const CASHIER_PIN = "482913";
 export const OWNER_STATE = path.join(process.env.E2E_DIR!, "owner.json");
 export const API_URL = `http://127.0.0.1:${process.env.E2E_API_PORT}`;
+export const WEB_URL = `http://127.0.0.1:${process.env.E2E_WEB_PORT}`;
+export const MOCK_URL = `http://127.0.0.1:${process.env.E2E_MOCK_PORT ?? "3999"}`;
 
 /** An amount no other test uses, so same-amount warnings stay out of the way. */
 let next = Math.floor(Math.random() * 4000) + 1000;
-export const uniqueRupees = () => ((next += 7) / 100 + 20).toFixed(2);
+let serial = 0;
+export function uniqueRupees(base?: number) {
+  serial += 1;
+  if (base != null) {
+    const cents = String((serial * 17 + Math.floor(Math.random() * 80) + 1) % 100).padStart(2, "0");
+    return `${base}.${cents === "00" ? "01" : cents}`;
+  }
+  return ((next += 7) / 100 + 20).toFixed(2);
+}
 
 /** This computer's address on its network, or undefined when it has none. */
 export function networkAddress(): string | undefined {
@@ -50,3 +60,22 @@ export async function addItem(page: Page, name: string) {
 }
 
 export const itemRow = (page: Page, name: string) => page.getByRole("row").filter({ hasText: name });
+
+export async function gotoPath(page: Page, path: string) {
+  await page.goto(path);
+  await page.waitForLoadState("domcontentloaded");
+}
+
+/** Creates a payment through the API. Sends this app's origin so the login cookie is accepted. */
+export async function createPaymentViaApi(request: APIRequestContext, rupees: string, note?: string) {
+  const res = await request.post(`${API_URL}/api/payments`, {
+    headers: { origin: WEB_URL },
+    data: {
+      amountPaise: Math.round(Number(rupees) * 100),
+      note,
+      confirmDuplicate: true,
+    },
+  });
+  expect(res.ok(), await res.text()).toBeTruthy();
+  return (await res.json()).payment as { id: string; status: string; upiUri: string };
+}

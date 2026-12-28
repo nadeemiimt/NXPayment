@@ -1,5 +1,6 @@
-import { nanoid } from "nanoid";
+import { customAlphabet, nanoid } from "nanoid";
 import {
+  formatInr,
   IN_PROGRESS_STATUSES,
   type PaymentDto,
   type PaymentStatus,
@@ -8,6 +9,9 @@ import {
 import { PLACEHOLDER_VPA, config } from "../config.js";
 import { getDb } from "../db/schema.js";
 import { splitGross } from "../lib/money-gst.js";
+import { getAutoConfirmSettings } from "./auto-confirm-settings.js";
+import { pushAlert } from "./alerts.js";
+import { scoreNewPayment } from "./risk.js";
 import { ProviderNotConfiguredError } from "../rails/registry.js";
 import { claimCredit } from "./credits.js";
 import { getGstSettings } from "./gst-settings.js";
@@ -39,6 +43,9 @@ interface PaymentRow {
   points_redeemed: number;
   discount_paise: number;
   agent_key_id: string | null;
+  method: "upi" | "cash" | "card_counter";
+  risk_score: number;
+  pay_code: string | null;
 }
 
 function toDto(row: PaymentRow): PaymentDto {
@@ -59,6 +66,9 @@ function toDto(row: PaymentRow): PaymentDto {
     confirmedAt: row.confirmed_at,
     providerId: row.provider_id ?? "upi_direct",
     discountPaise: row.discount_paise,
+    method: row.method,
+    riskScore: row.risk_score,
+    payCode: row.pay_code,
   };
 }
 
@@ -75,11 +85,24 @@ function getRow(id: string): PaymentRow | undefined {
 }
 
 export class SameAmountInProgressError extends Error {
+  readonly code: string = "same_amount_in_progress";
   constructor(public readonly existing: PaymentDto[]) {
     super("A payment with the same amount is already in progress");
     this.name = "SameAmountInProgressError";
   }
 }
+
+/** Raised when Setup is set to one payment at a time and another is still open. */
+export class PaymentInProgressError extends SameAmountInProgressError {
+  override readonly code = "payment_in_progress";
+  constructor(existing: PaymentDto[]) {
+    super(existing);
+    this.name = "PaymentInProgressError";
+    this.message = "Another payment is in progress";
+  }
+}
+
+const newPayCode = customAlphabet("ABCDEFGHJKLMNPQRSTUVWXYZ23456789", 8);
 
 export class IdempotencyMismatchError extends Error {
   constructor() {
@@ -150,11 +173,13 @@ export async function createPayment(
   if (receiving.vpa.toLowerCase() === PLACEHOLDER_VPA) throw new UpiIdMissingError();
 
   const id = nanoid(16);
+  const payCode = `NX${newPayCode()}`;
+  const railNote = input.note ? `${payCode} ${input.note}` : payCode;
   const { provider: chosen } = await pickCheckoutProvider();
   const checkout = await chosen.createPayment({
     id,
     amountPaise: input.amountPaise,
-    note: input.note,
+    note: railNote.slice(0, 80),
     receivingVpa: receiving.vpa,
     receivingName: receiving.name,
   });
@@ -170,9 +195,12 @@ export async function createPayment(
   return getDb().transaction((): PaymentDto => {
     const again = findReplay(input);
     if (again) return again;
-    const conflicts = findInProgressSameAmount(input.amountPaise, receiving.vpa);
-    if (conflicts.length > 0 && !input.confirmDuplicate) {
-      throw new SameAmountInProgressError(conflicts);
+    if (!input.confirmDuplicate) {
+      if (getAutoConfirmSettings().onePaymentAtATime && listPendingConfirms().length > 0) {
+        throw new PaymentInProgressError(listPendingConfirms());
+      }
+      const conflicts = findInProgressSameAmount(input.amountPaise, receiving.vpa);
+      if (conflicts.length > 0) throw new SameAmountInProgressError(conflicts);
     }
     const now = new Date();
     getDb()
@@ -181,12 +209,12 @@ export async function createPayment(
           id, merchant_order_id, amount_paise, currency, status, note,
           receiving_vpa, receiving_name, upi_uri, idempotency_key, confirm_duplicate,
           created_at, updated_at, expires_at, shop_id, provider_id,
-          customer_id, points_redeemed, discount_paise, agent_key_id
+          customer_id, points_redeemed, discount_paise, agent_key_id, pay_code
         ) VALUES (
           @id, @merchant_order_id, @amount_paise, 'INR', 'ACTIVE', @note,
           @receiving_vpa, @receiving_name, @upi_uri, @idempotency_key, @confirm_duplicate,
           @created_at, @created_at, @expires_at, @shop_id, @provider_id,
-          @customer_id, @points_redeemed, @discount_paise, @agent_key_id
+          @customer_id, @points_redeemed, @discount_paise, @agent_key_id, @pay_code
         )`
       )
       .run({
@@ -207,7 +235,9 @@ export async function createPayment(
         points_redeemed: input.pointsRedeemed ?? 0,
         discount_paise: input.discountPaise ?? 0,
         agent_key_id: input.agentKeyId ?? null,
+        pay_code: payCode,
       });
+    scoreNewPayment(id, input.amountPaise);
     alongside?.(id);
     audit(
       id,
@@ -364,7 +394,27 @@ function closeUnpaid(id: string, to: PaymentStatus, reason: string): PaymentDto 
     return getPayment(id)!;
   })();
   announce(payment);
+  if (to === "EXPIRED") {
+    pushAlert({
+      kind: "payment_expired",
+      severity: "warning",
+      title: `${formatInr(payment.amountPaise)} was not confirmed in time`,
+      body: "If the money arrived after the QR closed, use Mark as paid on the Payments page.",
+      paymentId: payment.id,
+    });
+  }
   return payment;
+}
+
+/** Cash or card taken at the counter, then the same confirm path as UPI. */
+export async function settleInPerson(id: string, method: "cash" | "card_counter"): Promise<PaymentDto> {
+  const row = getRow(id);
+  if (!row) throw new Error("Payment not found");
+  if (!OPEN.includes(row.status)) {
+    throw new PaymentStateError(`This payment is already ${row.status.toLowerCase()}.`, row.status);
+  }
+  getDb().prepare(`UPDATE payments SET method = ?, updated_at = ? WHERE id = ?`).run(method, new Date().toISOString(), id);
+  return merchantConfirm(id);
 }
 
 export async function merchantReject(id: string, reason?: string): Promise<PaymentDto> {

@@ -3,6 +3,7 @@ import { config, isLoopbackHost } from "./config.js";
 import { getSetupCode } from "./lib/access.js";
 import { isClaimed } from "./services/auth.js";
 import { networkEnabled, networkStatus, startLan } from "./services/network.js";
+import { checkGmail } from "./services/gmail.js";
 import { expireDuePayments } from "./services/payments.js";
 import { runSecondaryBackup, shouldRunPeriodicBackup } from "./services/storage.js";
 
@@ -28,6 +29,11 @@ const backupTimer = setInterval(async () => {
   }
 }, config.storageBackupIntervalMs);
 backupTimer.unref();
+
+const gmailTimer = setInterval(() => {
+  void checkGmail().catch((err) => app.log.error(err, "gmail check failed"));
+}, config.gmailPollMs);
+gmailTimer.unref();
 
 await app.listen({ port: config.port, host: config.host });
 app.log.info(`NXPayment API listening on http://${config.host}:${config.port}`);

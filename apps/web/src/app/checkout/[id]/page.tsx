@@ -11,6 +11,8 @@ import { Button } from "@/components/ui/button";
 import { api, serverNow, type ApiError, type Payment, type PaymentStatus } from "@/lib/api";
 import { usePoll } from "@/lib/use-poll";
 import { copyText, formatCountdown, formatDateTime, formatInr } from "@/lib/utils";
+import { UpiAppButtons } from "@/components/upi-app-buttons";
+import type { CheckoutConfig } from "@/lib/api";
 
 const TERMINAL: PaymentStatus[] = ["SUCCESS", "FAILED", "EXPIRED", "CANCELLED"];
 
@@ -51,9 +53,14 @@ function statusCopy(status: PaymentStatus): { title: string; body: string } {
 export default function CheckoutStatusPage() {
   const params = useParams<{ id: string }>();
   const [payment, setPayment] = useState<Payment | null>(null);
+  const [config, setConfig] = useState<CheckoutConfig | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(serverNow);
   const [qrSize, setQrSize] = useState(220);
+
+  useEffect(() => {
+    api.checkoutConfig().then(setConfig).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     const update = () => {
@@ -125,14 +132,21 @@ export default function CheckoutStatusPage() {
     <main className="relative min-h-screen overflow-x-hidden">
       <NxAtmosphere />
       <div className="relative z-10">
-        <SiteHeader tone="minimal" />
+        <SiteHeader
+          tone="minimal"
+          shop={
+            config?.hideNxChrome ? { brandName: config.brandName, logoUrl: config.logoUrl ?? null } : null
+          }
+        />
         <div className="mx-auto max-w-lg px-4 pb-20 sm:px-5">
-          <div className="nx-rise mb-4 flex items-center gap-3">
-            <NxLogo size={36} />
-            <p className="text-xs font-medium uppercase tracking-[0.2em] text-[var(--nx-accent)] sm:text-sm">
-              NXPayment checkout
-            </p>
-          </div>
+          {!config?.hideNxChrome && (
+            <div className="nx-rise mb-4 flex items-center gap-3">
+              <NxLogo size={36} />
+              <p className="text-xs font-medium uppercase tracking-[0.2em] text-[var(--nx-accent)] sm:text-sm">
+                NXPayment checkout
+              </p>
+            </div>
+          )}
           <h1 className="nx-rise font-display text-4xl font-semibold tracking-tight text-[var(--nx-ink)] sm:text-5xl">
             {formatInr(payment.amountPaise)}
           </h1>
@@ -169,6 +183,7 @@ export default function CheckoutStatusPage() {
                     Copy UPI link
                   </Button>
                 </div>
+                <UpiAppButtons upiUri={payment.upiUri} />
                 <div className="mt-6 flex items-center gap-3 text-sm text-[var(--nx-muted)]">
                   <span className="nx-wait-dot inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--nx-accent)]" />
                   Waiting for merchant to confirm this amount

@@ -4,10 +4,9 @@ import type { AddressInfo } from "node:net";
 import { before, describe, it } from "node:test";
 import { buildUpiUri } from "@nxpayment/shared";
 import { getDb } from "../src/db/schema.js";
+import { findClaimants, soleOpenClaimant } from "../src/lib/credit-matcher.js";
 import { computeGst, splitGross } from "../src/lib/money-gst.js";
-import { buildConfirmAssists } from "../src/lib/confirm-scorer.js";
-import { getPendingWithAssists } from "../src/services/confirm-assist.js";
-import { recordObservedCredit } from "../src/services/credits.js";
+import { getPendingWithAssists, recordObservedCredit } from "../src/services/credits.js";
 import { updateGstSettings } from "../src/services/gst-settings.js";
 import { getInventoryItem, updateInventoryItem } from "../src/services/inventory.js";
 import {
@@ -221,13 +220,13 @@ describe("bank credit matching", () => {
     getPendingWithAssists().payments.find((p) => p.payment.id === id)!.assist;
 
   it("ignores other amounts, old money and used credits", async () => {
-    recordObservedCredit({ amountPaise: 10_000, observedAt: new Date(Date.now() - 3_600_000).toISOString() });
-    recordObservedCredit({ amountPaise: 9_900 });
+    await recordObservedCredit({ amountPaise: 10_000, observedAt: new Date(Date.now() - 3_600_000).toISOString() });
+    await recordObservedCredit({ amountPaise: 9_900 });
     const p = await createPayment({ amountPaise: 10_000 });
     assert.equal(assistFor(p.id).creditId, null);
     assert.equal(assistFor(p.id).recommendConfirm, false);
 
-    const credit = recordObservedCredit({ amountPaise: 10_000, utr: "999922223333" });
+    const credit = await recordObservedCredit({ amountPaise: 10_000, utr: "999922223333" });
     assert.equal(assistFor(p.id).creditId, credit.id);
     await merchantConfirm(p.id, { creditId: credit.id });
 
@@ -237,16 +236,28 @@ describe("bank credit matching", () => {
     assert.equal(getPayment(next.id)!.status, "ACTIVE");
   });
 
-  it("refuses the same bank reference twice", () => {
-    recordObservedCredit({ amountPaise: 100, utr: "111122223333" });
-    assert.throws(() => recordObservedCredit({ amountPaise: 100, utr: " 111122223333 " }), /already logged/);
+  it("refuses the same bank reference twice", async () => {
+    await recordObservedCredit({ amountPaise: 100, utr: "111122223333" });
+    await assert.rejects(
+      () => recordObservedCredit({ amountPaise: 100, utr: " 111122223333 " }),
+      /already logged/
+    );
   });
 
   it("does not recommend either of two open payments of one amount", () => {
     const at = "2026-11-15T10:00:00.000Z";
-    const open = (id: string) => ({ id, amountPaise: 500, createdAt: at, expiresAt: at, sameAmountCount: 2 });
-    const [a, b] = buildConfirmAssists([open("a"), open("b")], [{ id: "c", amountPaise: 500, observedAt: at }]);
-    assert.equal(a!.recommendConfirm || b!.recommendConfirm, false);
+    const open = (id: string) => ({
+      id,
+      amountPaise: 500,
+      status: "ACTIVE",
+      createdAt: at,
+      expiresAt: at,
+      payCode: null,
+    });
+    const credit = { id: "c", amountPaise: 500, observedAt: at, utr: null, payCode: null };
+    const claimants = findClaimants(credit, [open("a"), open("b")]);
+    assert.equal(claimants.length, 2);
+    assert.equal(soleOpenClaimant(credit, claimants), null);
   });
 });
 

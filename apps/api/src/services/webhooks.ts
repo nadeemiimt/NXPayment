@@ -29,6 +29,28 @@ export async function dispatchTerminalWebhook(
   const deliveryId = nanoid();
   const createdAt = new Date().toISOString();
 
+  if (url && !merchant.webhookSecret) {
+    getDb()
+      .prepare(
+        `INSERT INTO webhook_deliveries
+          (id, payment_id, event, payload, status, response_code, error, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        deliveryId,
+        payment.id,
+        event,
+        body,
+        "skipped_no_secret",
+        null,
+        merchant.webhookSecretUnreadable
+          ? "The signing key could not be read. Restore the key file next to the database, or set SECRETS_KEY."
+          : "No webhook signing key is set",
+        createdAt
+      );
+    return { skipped: true, deliveryId };
+  }
+
   if (!url) {
     getDb()
       .prepare(
