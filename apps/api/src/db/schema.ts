@@ -1,4 +1,5 @@
 import Database from "better-sqlite3";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { config } from "../config.js";
@@ -14,6 +15,7 @@ export function getDb(): Db {
   db = new Database(config.dbPath);
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
+  copyBeforeUpgrade(db);
   migrate(db);
   return db;
 }
@@ -36,6 +38,30 @@ function hasColumn(database: Db, table: string, column: string): boolean {
   const cols = database.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
   return cols.some((c) => c.name === column);
 }
+
+export const SCHEMA_VERSION = 6;
+
+/** Keep the untouched file next to the live one the first time a new schema version opens it. */
+function copyBeforeUpgrade(database: Db) {
+  const tables = new Set(
+    (database.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map(
+      (t) => t.name
+    )
+  );
+  if (!tables.has("payments")) return;
+  const meta = tables.has("app_meta")
+    ? (database.prepare("SELECT value FROM app_meta WHERE key = 'schema_version'").get() as
+        | { value: string }
+        | undefined)
+    : undefined;
+  if (Number(meta?.value ?? 0) >= SCHEMA_VERSION) return;
+  const copy = `${config.dbPath}.before-v${SCHEMA_VERSION}`;
+  if (!fs.existsSync(copy)) database.prepare("VACUUM INTO ?").run(copy);
+}
+
+/** Example values from older .env files. Anyone can read them, so they protect nothing. */
+const EXAMPLE_WEBHOOK_SECRETS = ["", "dev-webhook-secret", "change-me-webhook-secret", "change-me"];
+export const isExampleWebhookSecret = (secret: string) => EXAMPLE_WEBHOOK_SECRETS.includes(secret);
 
 function migrate(database: Db) {
   database.exec(`
@@ -347,6 +373,40 @@ function migrate(database: Db) {
 
   database.exec(`CREATE INDEX IF NOT EXISTS idx_payments_shop ON payments(shop_id)`);
 
+  const v6Columns: Array<[table: string, column: string, type: string]> = [
+    ["payments", "customer_id", "TEXT"],
+    ["payments", "points_redeemed", "INTEGER NOT NULL DEFAULT 0"],
+    ["payments", "discount_paise", "INTEGER NOT NULL DEFAULT 0"],
+    ["payments", "agent_key_id", "TEXT"],
+    ["sale_lines", "stock_qty", "REAL"],
+    ["sale_lines", "stock_restored_at", "TEXT"],
+    ["loyalty_ledger", "offer_key", "TEXT"],
+  ];
+  for (const [table, column, type] of v6Columns) {
+    if (!hasColumn(database, table, column)) {
+      database.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+    }
+  }
+  database.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_loyalty_offer_once ON loyalty_ledger(customer_id, offer_key)
+      WHERE offer_key IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_sale_lines_payment ON sale_lines(payment_id);
+    CREATE TABLE IF NOT EXISTS auth_credentials (
+      role TEXT PRIMARY KEY,
+      secret_hash TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS auth_sessions (
+      id TEXT PRIMARY KEY,
+      token_hash TEXT NOT NULL UNIQUE,
+      role TEXT NOT NULL,
+      label TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      last_seen_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL
+    );
+  `);
+
   const now = new Date().toISOString();
 
   const row = database.prepare("SELECT id FROM merchant_config WHERE id = 1").get();
@@ -367,9 +427,21 @@ function migrate(database: Db) {
         accent_color: config.accentColor,
         logo_url: config.logoUrl || null,
         webhook_url: config.webhookUrl || null,
-        webhook_secret: config.webhookSecret,
+        webhook_secret: isExampleWebhookSecret(config.webhookSecret)
+          ? randomBytes(24).toString("hex")
+          : config.webhookSecret,
         updated_at: now,
       });
+  }
+
+  // Safe to replace only while nobody checks the signature yet.
+  const hook = database
+    .prepare("SELECT webhook_url, webhook_secret FROM merchant_config WHERE id = 1")
+    .get() as { webhook_url: string | null; webhook_secret: string };
+  if (!hook.webhook_url && isExampleWebhookSecret(hook.webhook_secret)) {
+    database
+      .prepare("UPDATE merchant_config SET webhook_secret = ? WHERE id = 1")
+      .run(randomBytes(24).toString("hex"));
   }
 
   const storage = database.prepare("SELECT id FROM storage_settings WHERE id = 1").get();
@@ -451,7 +523,7 @@ function migrate(database: Db) {
 
   database
     .prepare(
-      `INSERT INTO app_meta (key, value) VALUES ('schema_version', '5')
+      `INSERT INTO app_meta (key, value) VALUES ('schema_version', '${SCHEMA_VERSION}')
        ON CONFLICT(key) DO UPDATE SET value = excluded.value`
     )
     .run();

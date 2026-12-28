@@ -65,7 +65,7 @@ describe("confirm scorer", () => {
         {
           id: "c2",
           amountPaise: 5_000,
-          observedAt: "2026-11-15T12:00:00.000Z",
+          observedAt: "2026-11-15T10:50:00.000Z",
         },
       ]
     );

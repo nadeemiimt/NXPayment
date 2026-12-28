@@ -250,6 +250,8 @@ export function createInventoryItem(input: {
     qty = toBaseQty(display, weightUnit);
   }
 
+  if (qty < 0) throw new Error("Stock cannot be negative");
+
   const id = `inv_${nanoid(10)}`;
   const now = new Date().toISOString();
   getDb()
@@ -312,6 +314,8 @@ export function updateInventoryItem(
   if (saleMode === "weight" && weightUnit && input.qtyDisplay !== undefined) {
     qty = toBaseQty(input.qtyDisplay, weightUnit);
   }
+
+  if (qty < 0) throw new Error("Stock cannot be negative");
 
   const next = {
     name: input.name ?? current.name,
@@ -391,15 +395,15 @@ export function deductStock(itemId: string, qtyBaseOrPieces: number): InventoryI
   const item = getInventoryItem(itemId);
   if (!item) throw new Error("Item not found");
   if (qtyBaseOrPieces <= 0) throw new Error("deduct qty must be positive");
-  if (item.qty < qtyBaseOrPieces) {
-    throw new Error(
-      `Insufficient stock: have ${item.qty}, need ${qtyBaseOrPieces}`
-    );
+  const taken = getDb()
+    .prepare(
+      `UPDATE inventory_items SET qty = ROUND(qty - ?, 3), updated_at = ? WHERE id = ? AND ROUND(qty, 3) >= ?`
+    )
+    .run(qtyBaseOrPieces, new Date().toISOString(), itemId, qtyBaseOrPieces);
+  if (taken.changes === 0) {
+    const unit = item.saleMode === "weight" ? ` ${item.weightUnit}` : "";
+    throw new Error(`Not enough ${item.name} in stock: ${item.qtyDisplay ?? item.qty}${unit} left`);
   }
-  const now = new Date().toISOString();
-  getDb()
-    .prepare(`UPDATE inventory_items SET qty = qty - ?, updated_at = ? WHERE id = ?`)
-    .run(qtyBaseOrPieces, now, itemId);
   return getInventoryItem(itemId)!;
 }
 

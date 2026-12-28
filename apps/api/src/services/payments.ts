@@ -5,13 +5,16 @@ import {
   type PaymentStatus,
   type TallyReport,
 } from "@nxpayment/shared";
-import { config } from "../config.js";
+import { PLACEHOLDER_VPA, config } from "../config.js";
 import { getDb } from "../db/schema.js";
-import { computeGst } from "../lib/money-gst.js";
+import { splitGross } from "../lib/money-gst.js";
 import { ProviderNotConfiguredError } from "../rails/registry.js";
+import { claimCredit } from "./credits.js";
 import { getGstSettings } from "./gst-settings.js";
+import { earnForPayment, refundPoints, retakePoints } from "./loyalty.js";
 import { resolveReceivingVpa } from "./merchant.js";
 import { pickCheckoutProvider } from "./providers.js";
+import { restoreStock, retakeStock } from "./stock.js";
 import { dispatchTerminalWebhook } from "./webhooks.js";
 
 interface PaymentRow {
@@ -25,21 +28,17 @@ interface PaymentRow {
   receiving_name: string;
   upi_uri: string;
   idempotency_key: string | null;
-  confirm_duplicate: number;
   created_at: string;
   updated_at: string;
   expires_at: string;
   confirmed_at: string | null;
   failure_reason: string | null;
-  shop_id?: string | null;
-  taxable_paise?: number | null;
-  cgst_paise?: number | null;
-  sgst_paise?: number | null;
-  igst_paise?: number | null;
-  gst_rate_percent?: number | null;
-  gst_split_mode?: string | null;
-  gst_price_mode?: string | null;
-  provider_id?: string | null;
+  shop_id: string | null;
+  provider_id: string | null;
+  customer_id: string | null;
+  points_redeemed: number;
+  discount_paise: number;
+  agent_key_id: string | null;
 }
 
 function toDto(row: PaymentRow): PaymentDto {
@@ -59,6 +58,7 @@ function toDto(row: PaymentRow): PaymentDto {
     expiresAt: row.expires_at,
     confirmedAt: row.confirmed_at,
     providerId: row.provider_id ?? "upi_direct",
+    discountPaise: row.discount_paise,
   };
 }
 
@@ -70,6 +70,10 @@ function audit(paymentId: string | null, action: string, detail?: string) {
     .run(paymentId, action, detail ?? null, new Date().toISOString());
 }
 
+function getRow(id: string): PaymentRow | undefined {
+  return getDb().prepare("SELECT * FROM payments WHERE id = ?").get(id) as PaymentRow | undefined;
+}
+
 export class SameAmountInProgressError extends Error {
   constructor(public readonly existing: PaymentDto[]) {
     super("A payment with the same amount is already in progress");
@@ -77,48 +81,75 @@ export class SameAmountInProgressError extends Error {
   }
 }
 
-export function findInProgressSameAmount(amountPaise: number): PaymentDto[] {
+export class IdempotencyMismatchError extends Error {
+  constructor() {
+    super("This idempotency key was already used for a different amount");
+    this.name = "IdempotencyMismatchError";
+  }
+}
+
+export class UpiIdMissingError extends Error {
+  constructor() {
+    super("Add your own UPI ID in Setup before taking payments.");
+    this.name = "UpiIdMissingError";
+  }
+}
+
+export class PaymentStateError extends Error {
+  constructor(
+    message: string,
+    public readonly status: PaymentStatus
+  ) {
+    super(message);
+    this.name = "PaymentStateError";
+  }
+}
+
+/** Open payments a merchant could mix up: same amount, same receiving UPI ID. */
+export function findInProgressSameAmount(amountPaise: number, vpa: string): PaymentDto[] {
   const placeholders = IN_PROGRESS_STATUSES.map(() => "?").join(",");
   const rows = getDb()
     .prepare(
-      `SELECT * FROM payments WHERE amount_paise = ? AND status IN (${placeholders})
+      `SELECT * FROM payments
+       WHERE amount_paise = ? AND receiving_vpa = ? AND status IN (${placeholders}) AND expires_at > ?
        ORDER BY created_at DESC`
     )
-    .all(amountPaise, ...IN_PROGRESS_STATUSES) as PaymentRow[];
+    .all(amountPaise, vpa, ...IN_PROGRESS_STATUSES, new Date().toISOString()) as PaymentRow[];
   return rows.map(toDto);
 }
 
-export async function createPayment(input: {
+export interface NewPayment {
   amountPaise: number;
   merchantOrderId?: string;
   note?: string;
   idempotencyKey?: string;
   confirmDuplicate?: boolean;
   shopId?: string | null;
-  /** Optional override — normally selected via provider registry. */
-  providerId?: string | null;
-}): Promise<PaymentDto> {
-  if (!Number.isInteger(input.amountPaise) || input.amountPaise <= 0) {
+  agentKeyId?: string | null;
+  customerId?: string | null;
+  pointsRedeemed?: number;
+  discountPaise?: number;
+}
+
+/**
+ * Create a payment. `alongside` runs in the same transaction, so stock and points are
+ * held only when the payment really exists, and the other way round.
+ */
+export async function createPayment(
+  input: NewPayment,
+  alongside?: (paymentId: string) => void
+): Promise<PaymentDto> {
+  if (!Number.isSafeInteger(input.amountPaise) || input.amountPaise <= 0) {
     throw new Error("amountPaise must be a positive integer");
   }
 
-  if (input.idempotencyKey) {
-    const existing = getDb()
-      .prepare("SELECT * FROM payments WHERE idempotency_key = ?")
-      .get(input.idempotencyKey) as PaymentRow | undefined;
-    if (existing) return toDto(existing);
-  }
-
-  const conflicts = findInProgressSameAmount(input.amountPaise);
-  if (conflicts.length > 0 && !input.confirmDuplicate) {
-    throw new SameAmountInProgressError(conflicts);
-  }
+  const replay = findReplay(input);
+  if (replay) return replay;
 
   const receiving = resolveReceivingVpa(input.shopId);
-  const id = nanoid(16);
-  const now = new Date();
-  const expiresAt = new Date(now.getTime() + config.paymentTtlMs);
+  if (receiving.vpa.toLowerCase() === PLACEHOLDER_VPA) throw new UpiIdMissingError();
 
+  const id = nanoid(16);
   const { provider: chosen } = await pickCheckoutProvider();
   const checkout = await chosen.createPayment({
     id,
@@ -127,61 +158,140 @@ export async function createPayment(input: {
     receivingVpa: receiving.vpa,
     receivingName: receiving.name,
   });
-
-  if (checkout.notConfigured || !checkout.upiUri) {
+  const upiUri = checkout.upiUri;
+  if (checkout.notConfigured || !upiUri) {
     throw new ProviderNotConfiguredError(
       chosen.id,
       checkout.message ?? `${chosen.id} is not configured`
     );
   }
 
-  getDb()
-    .prepare(
-      `INSERT INTO payments (
-        id, merchant_order_id, amount_paise, currency, status, note,
-        receiving_vpa, receiving_name, upi_uri, idempotency_key, confirm_duplicate,
-        created_at, updated_at, expires_at, confirmed_at, failure_reason, shop_id,
-        provider_id
-      ) VALUES (
-        @id, @merchant_order_id, @amount_paise, 'INR', 'ACTIVE', @note,
-        @receiving_vpa, @receiving_name, @upi_uri, @idempotency_key, @confirm_duplicate,
-        @created_at, @updated_at, @expires_at, NULL, NULL, @shop_id,
-        @provider_id
-      )`
-    )
-    .run({
+  // Nothing below awaits, so two requests cannot both pass the checks.
+  return getDb().transaction((): PaymentDto => {
+    const again = findReplay(input);
+    if (again) return again;
+    const conflicts = findInProgressSameAmount(input.amountPaise, receiving.vpa);
+    if (conflicts.length > 0 && !input.confirmDuplicate) {
+      throw new SameAmountInProgressError(conflicts);
+    }
+    const now = new Date();
+    getDb()
+      .prepare(
+        `INSERT INTO payments (
+          id, merchant_order_id, amount_paise, currency, status, note,
+          receiving_vpa, receiving_name, upi_uri, idempotency_key, confirm_duplicate,
+          created_at, updated_at, expires_at, shop_id, provider_id,
+          customer_id, points_redeemed, discount_paise, agent_key_id
+        ) VALUES (
+          @id, @merchant_order_id, @amount_paise, 'INR', 'ACTIVE', @note,
+          @receiving_vpa, @receiving_name, @upi_uri, @idempotency_key, @confirm_duplicate,
+          @created_at, @created_at, @expires_at, @shop_id, @provider_id,
+          @customer_id, @points_redeemed, @discount_paise, @agent_key_id
+        )`
+      )
+      .run({
+        id,
+        merchant_order_id: input.merchantOrderId ?? null,
+        amount_paise: input.amountPaise,
+        note: input.note ?? null,
+        receiving_vpa: receiving.vpa,
+        receiving_name: receiving.name,
+        upi_uri: upiUri,
+        idempotency_key: input.idempotencyKey ?? null,
+        confirm_duplicate: input.confirmDuplicate ? 1 : 0,
+        created_at: now.toISOString(),
+        expires_at: new Date(now.getTime() + config.paymentTtlMs).toISOString(),
+        shop_id: receiving.shopId,
+        provider_id: checkout.provider ?? chosen.id,
+        customer_id: input.customerId ?? null,
+        points_redeemed: input.pointsRedeemed ?? 0,
+        discount_paise: input.discountPaise ?? 0,
+        agent_key_id: input.agentKeyId ?? null,
+      });
+    alongside?.(id);
+    audit(
       id,
-      merchant_order_id: input.merchantOrderId ?? null,
-      amount_paise: input.amountPaise,
-      note: input.note ?? null,
-      receiving_vpa: receiving.vpa,
-      receiving_name: receiving.name,
-      upi_uri: checkout.upiUri,
-      idempotency_key: input.idempotencyKey ?? null,
-      confirm_duplicate: input.confirmDuplicate ? 1 : 0,
-      created_at: now.toISOString(),
-      updated_at: now.toISOString(),
-      expires_at: expiresAt.toISOString(),
-      shop_id: receiving.shopId,
-      provider_id: checkout.provider ?? chosen.id,
-    });
-
-  audit(
-    id,
-    "created",
-    `amount=${input.amountPaise};shop=${receiving.shopId ?? ""};provider=${chosen.id}`
-  );
-  return getPayment(id)!;
+      "created",
+      `amount=${input.amountPaise};shop=${receiving.shopId ?? ""};provider=${chosen.id}`
+    );
+    return getPayment(id)!;
+  })();
 }
 
-function snapshotGstOnSettle(id: string, amountPaise: number) {
+function findReplay(input: NewPayment): PaymentDto | null {
+  if (!input.idempotencyKey) return null;
+  const row = getDb()
+    .prepare("SELECT * FROM payments WHERE idempotency_key = ?")
+    .get(input.idempotencyKey) as PaymentRow | undefined;
+  if (!row) return null;
+  if (
+    row.amount_paise !== input.amountPaise ||
+    (input.shopId && row.shop_id && row.shop_id !== input.shopId) ||
+    (input.agentKeyId ?? null) !== (row.agent_key_id ?? null)
+  ) {
+    throw new IdempotencyMismatchError();
+  }
+  return toDto(row);
+}
+
+export function getPayment(id: string): PaymentDto | null {
+  const row = getRow(id);
+  return row ? toDto(row) : null;
+}
+
+/** What a buyer holding the payment link may see. */
+export function toPublicPayment(p: PaymentDto): PaymentDto {
+  return { ...p, merchantOrderId: null, idempotencyKey: null };
+}
+
+export function getAgentPayment(id: string, agentKeyId: string): PaymentDto | null {
+  const row = getRow(id);
+  return row && row.agent_key_id === agentKeyId ? toDto(row) : null;
+}
+
+export function listPayments(opts: { status?: PaymentStatus; limit?: number }): PaymentDto[] {
+  const limit = Math.min(500, Math.max(1, Math.trunc(opts.limit ?? 50)));
+  const rows = (
+    opts.status
+      ? getDb()
+          .prepare(`SELECT * FROM payments WHERE status = ? ORDER BY created_at DESC LIMIT ?`)
+          .all(opts.status, limit)
+      : getDb().prepare(`SELECT * FROM payments ORDER BY created_at DESC LIMIT ?`).all(limit)
+  ) as PaymentRow[];
+  return rows.map(toDto);
+}
+
+export function listPendingConfirms(shopId?: string | null): PaymentDto[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT * FROM payments
+       WHERE status IN ('ACTIVE','PROCESSING') AND (? IS NULL OR shop_id IS NULL OR shop_id = ?)
+       ORDER BY created_at DESC LIMIT 200`
+    )
+    .all(shopId ?? null, shopId ?? null) as PaymentRow[];
+  return rows.map(toDto);
+}
+
+function setStatus(id: string, to: PaymentStatus, reason: string | null, confirmedAt?: string) {
+  getDb()
+    .prepare(
+      `UPDATE payments SET status = ?, updated_at = ?, failure_reason = ?, confirmed_at = ? WHERE id = ?`
+    )
+    .run(to, new Date().toISOString(), reason, confirmedAt ?? null, id);
+  audit(id, `status:${to}`, reason ?? undefined);
+}
+
+/** Sent after the change is saved. A slow or broken receiver never holds up the counter. */
+function announce(payment: PaymentDto) {
+  void dispatchTerminalWebhook(
+    payment as unknown as Record<string, unknown>,
+    `payment.${payment.status.toLowerCase()}`
+  ).catch(() => undefined);
+}
+
+function snapshotGst(id: string, amountPaise: number) {
   const gst = getGstSettings();
-  const breakdown = computeGst({
-    amountPaise,
-    ratePercent: gst.ratePercent,
-    splitMode: gst.splitMode,
-    priceMode: gst.priceMode,
-  });
+  const b = splitGross(amountPaise, gst.ratePercent, gst.splitMode);
   getDb()
     .prepare(
       `UPDATE payments SET
@@ -190,148 +300,97 @@ function snapshotGstOnSettle(id: string, amountPaise: number) {
        WHERE id = ?`
     )
     .run(
-      breakdown.taxablePaise,
-      breakdown.cgstPaise,
-      breakdown.sgstPaise,
-      breakdown.igstPaise,
-      breakdown.ratePercent,
-      breakdown.splitMode,
-      breakdown.priceMode,
+      b.taxablePaise,
+      b.cgstPaise,
+      b.sgstPaise,
+      b.igstPaise,
+      b.ratePercent,
+      b.splitMode,
+      gst.priceMode,
       id
     );
 }
 
-export function getPayment(id: string): PaymentDto | null {
-  const row = getDb().prepare("SELECT * FROM payments WHERE id = ?").get(id) as
-    | PaymentRow
-    | undefined;
-  return row ? toDto(row) : null;
-}
+const OPEN: PaymentStatus[] = ["INITIATED", "ACTIVE", "PROCESSING"];
 
-export function listPayments(opts: {
-  status?: PaymentStatus;
-  limit?: number;
-}): PaymentDto[] {
-  const limit = opts.limit ?? 50;
-  let rows: PaymentRow[];
-  if (opts.status) {
-    rows = getDb()
-      .prepare(
-        `SELECT * FROM payments WHERE status = ? ORDER BY created_at DESC LIMIT ?`
-      )
-      .all(opts.status, limit) as PaymentRow[];
-  } else {
-    rows = getDb()
-      .prepare(`SELECT * FROM payments ORDER BY created_at DESC LIMIT ?`)
-      .all(limit) as PaymentRow[];
-  }
-  return rows.map(toDto);
-}
-
-export function listPendingConfirms(): PaymentDto[] {
-  return listPayments({ status: "ACTIVE", limit: 100 }).concat(
-    listPayments({ status: "PROCESSING", limit: 100 })
-  );
-}
-
-async function transition(
+/**
+ * Record that the money arrived. Confirming twice is harmless.
+ * `late` also accepts a payment that timed out or was rejected by mistake.
+ */
+export async function merchantConfirm(
   id: string,
-  from: PaymentStatus[],
-  to: PaymentStatus,
-  extra?: { failureReason?: string; confirmedAt?: string }
+  opts: { late?: boolean; creditId?: string } = {}
 ): Promise<PaymentDto> {
-  const row = getDb().prepare("SELECT * FROM payments WHERE id = ?").get(id) as
-    | PaymentRow
-    | undefined;
-  if (!row) throw new Error("Payment not found");
-  if (!from.includes(row.status)) {
-    throw new Error(`Cannot transition ${row.status} → ${to}`);
-  }
-  const now = new Date().toISOString();
-  getDb()
-    .prepare(
-      `UPDATE payments SET status = ?, updated_at = ?, failure_reason = COALESCE(?, failure_reason),
-        confirmed_at = COALESCE(?, confirmed_at) WHERE id = ?`
-    )
-    .run(to, now, extra?.failureReason ?? null, extra?.confirmedAt ?? null, id);
+  const result = getDb().transaction((): { payment: PaymentDto; changed: boolean } => {
+    const row = getRow(id);
+    if (!row) throw new Error("Payment not found");
+    if (row.status === "SUCCESS") return { payment: toDto(row), changed: false };
 
-  audit(id, `status:${to}`, extra?.failureReason);
-  const updated = getPayment(id)!;
+    if (!OPEN.includes(row.status)) {
+      if (!opts.late) {
+        throw new PaymentStateError(
+          `This payment is ${row.status.toLowerCase()}. If the money did arrive, mark it as paid from Payments.`,
+          row.status
+        );
+      }
+      // The goods and points went back when it closed; the sale did happen, so take them again.
+      retakeStock(id);
+      retakePoints(id);
+      audit(id, "late_confirm", `was ${row.status}`);
+    }
 
-  if (["SUCCESS", "FAILED", "EXPIRED", "CANCELLED"].includes(to)) {
-    await dispatchTerminalWebhook(updated as unknown as Record<string, unknown>, `payment.${to.toLowerCase()}`);
-  }
-  return updated;
+    if (opts.creditId) claimCredit(opts.creditId, id, row.amount_paise);
+    snapshotGst(id, row.amount_paise);
+    setStatus(id, "SUCCESS", null, new Date().toISOString());
+    earnForPayment(id);
+    return { payment: getPayment(id)!, changed: true };
+  })();
+
+  if (result.changed) announce(result.payment);
+  return result.payment;
 }
 
-export async function merchantConfirm(id: string): Promise<PaymentDto> {
-  const current = getPayment(id);
-  if (!current) throw new Error("Payment not found");
-  if (current.status !== "ACTIVE" && current.status !== "PROCESSING") {
-    throw new Error(`Cannot confirm payment in status ${current.status}`);
-  }
-  // Move through PROCESSING briefly for state-machine honesty
-  if (current.status === "ACTIVE") {
-    getDb()
-      .prepare(`UPDATE payments SET status = 'PROCESSING', updated_at = ? WHERE id = ?`)
-      .run(new Date().toISOString(), id);
-    audit(id, "status:PROCESSING", "merchant confirm started");
-  }
-  // Immutable tax snapshot at settle
-  snapshotGstOnSettle(id, current.amountPaise);
-  return transition(id, ["ACTIVE", "PROCESSING"], "SUCCESS", {
-    confirmedAt: new Date().toISOString(),
-  });
+/** Close an unpaid payment and give back the stock and points it held. */
+function closeUnpaid(id: string, to: PaymentStatus, reason: string): PaymentDto {
+  const payment = getDb().transaction((): PaymentDto => {
+    const row = getRow(id);
+    if (!row) throw new Error("Payment not found");
+    if (!OPEN.includes(row.status)) {
+      throw new PaymentStateError(`This payment is already ${row.status.toLowerCase()}.`, row.status);
+    }
+    setStatus(id, to, reason);
+    restoreStock(id);
+    refundPoints(id);
+    return getPayment(id)!;
+  })();
+  announce(payment);
+  return payment;
 }
 
-export async function merchantReject(
-  id: string,
-  reason?: string
-): Promise<PaymentDto> {
-  return transition(id, ["ACTIVE", "PROCESSING"], "FAILED", {
-    failureReason: reason ?? "Rejected by merchant",
-  });
+export async function merchantReject(id: string, reason?: string): Promise<PaymentDto> {
+  return closeUnpaid(id, "FAILED", reason ?? "Rejected by merchant");
 }
 
 export async function cancelPayment(id: string): Promise<PaymentDto> {
-  return transition(id, ["INITIATED", "ACTIVE"], "CANCELLED", {
-    failureReason: "Cancelled",
-  });
+  return closeUnpaid(id, "CANCELLED", "Cancelled");
 }
 
 export function expireDuePayments(): number {
-  const now = new Date().toISOString();
   const due = getDb()
     .prepare(
       `SELECT id FROM payments
        WHERE status IN ('INITIATED','ACTIVE','PROCESSING') AND expires_at <= ?`
     )
-    .all(now) as { id: string }[];
-
-  for (const { id } of due) {
-    getDb()
-      .prepare(
-        `UPDATE payments SET status = 'EXPIRED', updated_at = ?, failure_reason = ?
-         WHERE id = ? AND status IN ('INITIATED','ACTIVE','PROCESSING')`
-      )
-      .run(now, "Payment timed out", id);
-    audit(id, "status:EXPIRED", "TTL");
-    const payment = getPayment(id);
-    if (payment) {
-      void dispatchTerminalWebhook(
-        payment as unknown as Record<string, unknown>,
-        "payment.expired"
-      );
-    }
-  }
+    .all(new Date().toISOString()) as { id: string }[];
+  for (const { id } of due) closeUnpaid(id, "EXPIRED", "Payment timed out");
   return due.length;
 }
 
-export function getTally(
-  fromIso: string,
-  toIso: string,
-  shopId?: string | null
-): TallyReport {
+/** Sales count on the day the money was confirmed; unpaid ones on the day they were started. */
+export const REPORT_DATE_SQL =
+  "CASE WHEN status = 'SUCCESS' THEN COALESCE(confirmed_at, created_at) ELSE created_at END";
+
+export function getTally(fromIso: string, toIso: string, shopId?: string | null): TallyReport {
   const shopSql = shopId ? " AND shop_id = ?" : "";
   const params: unknown[] = [fromIso, toIso];
   if (shopId) params.push(shopId);
@@ -339,7 +398,7 @@ export function getTally(
     .prepare(
       `SELECT status, COUNT(*) as cnt, COALESCE(SUM(CASE WHEN status = 'SUCCESS' THEN amount_paise ELSE 0 END), 0) as sales
        FROM payments
-       WHERE created_at >= ? AND created_at <= ?${shopSql}
+       WHERE ${REPORT_DATE_SQL} >= ? AND ${REPORT_DATE_SQL} <= ?${shopSql}
        GROUP BY status`
     )
     .all(...params) as { status: PaymentStatus; cnt: number; sales: number }[];
@@ -354,7 +413,6 @@ export function getTally(
     paymentCount: 0,
     totalSalesPaise: 0,
   };
-
   for (const r of rows) {
     tally.paymentCount += r.cnt;
     if (r.status === "SUCCESS") {
@@ -365,12 +423,4 @@ export function getTally(
     else if (r.status === "CANCELLED") tally.cancelledCount = r.cnt;
   }
   return tally;
-}
-
-/** Reconciliation extension stub. */
-export async function reconciliationStub() {
-  return {
-    stub: true as const,
-    message: "Bank reconciliation import not implemented in MVP",
-  };
 }

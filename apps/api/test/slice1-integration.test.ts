@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { resetDbForTests } from "../src/db/schema.js";
+import { istDate } from "../src/lib/ist.js";
 import { computeGst } from "../src/lib/money-gst.js";
 import {
   createDisplaySession,
@@ -54,35 +55,14 @@ describe("Slice 1 integration", () => {
     }
   });
 
-  it("storage config persists modes and secondary backup copies", () => {
+  it("saves the backup path and copies the database there", async () => {
     const secondary = path.join(tmpRoot, "backup", "secondary.sqlite");
-    let storage = updateStorageSettings({
-      mode: "local_replica",
-      secondaryPath: secondary,
-      onlinePrimaryEnabled: false,
-    });
+    const storage = updateStorageSettings({ mode: "local_replica", secondaryPath: secondary });
     assert.equal(storage.mode, "local_replica");
     assert.equal(storage.secondaryPath, secondary);
-    assert.equal(storage.primaryExists, true);
-
-    const online = updateStorageSettings({
-      mode: "hybrid",
-      onlinePrimaryEnabled: true,
-      onlineConnectionString: "postgres://user:pass@localhost:5432/nxp",
-    });
-    assert.equal(online.onlineConnectionConfigured, true);
-    assert.equal(online.onlinePrimaryStatus, "configured_sqlite_primary");
-    assert.ok(online.sliceNote);
-    assert.ok(online.conflictPolicy);
-
-    // Clear secret from response path — status must not leak plaintext
-    const status = getStorageSettings();
-    assert.equal(status.onlineConnectionConfigured, true);
-    assert.ok(!("onlineConnectionString" in status));
-
-    const backup = runSecondaryBackup();
-    assert.equal(backup.ok, true);
-    assert.ok(fs.existsSync(secondary));
+    const backup = await runSecondaryBackup();
+    assert.equal(backup.ok, true, backup.error ?? "");
+    assert.ok(getStorageSettings().lastBackupAt);
   });
 
   it("shops, locations, inventory CRUD with active shop", () => {
@@ -140,7 +120,7 @@ describe("Slice 1 integration", () => {
     const shop = getActiveShop();
     assert.ok(shop);
     const session = createDisplaySession({ shopId: shop.id, label: "Counter" });
-    assert.match(session.code, /^[A-Z0-9]{6}$/);
+    assert.match(session.code, /^[A-Z0-9]{8}$/);
     assert.equal(session.urlPath, `/display/${session.code}`);
 
     let state = getDisplayState(session.code);
@@ -189,7 +169,7 @@ describe("Slice 1 integration", () => {
     });
     await merchantConfirm(payment.id);
 
-    const window = resolvePeriod({ period: "daily", date: new Date().toISOString() });
+    const window = resolvePeriod({ period: "daily", date: istDate() });
     const totals = getReportTotals({
       from: window.from,
       to: window.to,

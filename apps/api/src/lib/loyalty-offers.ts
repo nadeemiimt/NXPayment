@@ -1,5 +1,7 @@
 /** Heuristic next-best loyalty offer from RFM + purchase gaps. */
 
+import { DEFAULT_LOYALTY_RULES } from "./loyalty-math.js";
+
 export type OfferKind = "discount_paise" | "points_bonus";
 
 export interface OfferCustomerInput {
@@ -22,7 +24,6 @@ export interface NextBestOffer {
   pointsBonus: number;
   title: string;
   reason: string;
-  source: "heuristic";
 }
 
 /**
@@ -30,7 +31,8 @@ export interface NextBestOffer {
  * Priority: quiet high-spender → stamp-close → frequent → near-tier → welcome.
  */
 export function generateNextBestOffer(
-  customer: OfferCustomerInput
+  customer: OfferCustomerInput,
+  tiers: { silverThresholdPaise: number; goldThresholdPaise: number } = DEFAULT_LOYALTY_RULES
 ): NextBestOffer {
   const days = customer.daysSinceLastPurchase;
   const avgTicket =
@@ -55,8 +57,7 @@ export function generateNextBestOffer(
       discountPaise: discount,
       pointsBonus: 0,
       title: `Win-back ₹${(discount / 100).toFixed(0)} off`,
-      reason: `Last visit ${days}d ago; lifetime ₹${Math.round(customer.lifetimeSpendPaise / 100)} — gap-based win-back.`,
-      source: "heuristic",
+      reason: `Last visit ${days} days ago, ₹${Math.round(customer.lifetimeSpendPaise / 100)} spent so far.`,
     };
   }
 
@@ -74,8 +75,7 @@ export function generateNextBestOffer(
       discountPaise: 0,
       pointsBonus: bonus,
       title: `+${bonus} points this visit`,
-      reason: `Stamp ${customer.stamp.visits}/${customer.stamp.required} — bonus points to close the card.`,
-      source: "heuristic",
+      reason: `${customer.stamp.visits} of ${customer.stamp.required} visits towards the reward.`,
     };
   }
 
@@ -89,15 +89,14 @@ export function generateNextBestOffer(
       discountPaise: 0,
       pointsBonus: bonus,
       title: `+${bonus} thank-you points`,
-      reason: `${customer.visitCount} visits RFM frequency — reward loyalty.`,
-      source: "heuristic",
+      reason: `${customer.visitCount} visits.`,
     };
   }
 
   // Near next tier → small discount toward threshold
   if (customer.tier === "bronze" || customer.tier === "silver") {
     const next =
-      customer.tier === "bronze" ? 50_000_00 : 200_000_00;
+      customer.tier === "bronze" ? tiers.silverThresholdPaise : tiers.goldThresholdPaise;
     const remaining = next - customer.lifetimeSpendPaise;
     if (remaining > 0 && remaining <= next * 0.15) {
       const discount = Math.min(5_000, Math.max(1_000, Math.round(remaining * 0.02)));
@@ -108,8 +107,7 @@ export function generateNextBestOffer(
         discountPaise: discount,
         pointsBonus: 0,
         title: `₹${(discount / 100).toFixed(0)} toward ${customer.tier === "bronze" ? "silver" : "gold"}`,
-        reason: `₹${(remaining / 100).toFixed(0)} left to next tier — small push discount.`,
-        source: "heuristic",
+        reason: `₹${(remaining / 100).toFixed(0)} left to the next tier.`,
       };
     }
   }
@@ -123,8 +121,7 @@ export function generateNextBestOffer(
       discountPaise: 0,
       pointsBonus: 25,
       title: "+25 welcome points",
-      reason: "New or light RFM — welcome bonus to encourage a return.",
-      source: "heuristic",
+      reason: "New customer. Given once.",
     };
   }
 
@@ -140,7 +137,6 @@ export function generateNextBestOffer(
     discountPaise: 0,
     pointsBonus: bonus,
     title: `+${bonus} points bonus`,
-    reason: "Default RFM offer from lifetime spend band.",
-    source: "heuristic",
+    reason: "Based on what they have spent so far.",
   };
 }

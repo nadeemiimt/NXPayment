@@ -1,38 +1,17 @@
-import { getInventoryItem, listInventory } from "./inventory.js";
-import {
-  SameAmountInProgressError,
-  createPayment,
-  getPayment,
-  merchantConfirm,
-} from "./payments.js";
-import { getActiveShop } from "./shops.js";
-import { pickCheckoutProvider } from "./providers.js";
-import { getProvider } from "../rails/registry.js";
+import type { PaymentDto } from "@nxpayment/shared";
 import { buildUpiDeepLinks } from "../rails/deep-links.js";
+import { getProvider } from "../rails/registry.js";
+import { listInventory } from "./inventory.js";
+import { SameAmountInProgressError, createPayment, getAgentPayment } from "./payments.js";
+import { createSale, planLine, totalForLines } from "./sales.js";
+import { getActiveShop } from "./shops.js";
 
-export interface AgentCatalogItem {
-  id: string;
-  name: string;
-  sku: string | null;
-  unitPricePaise: number | null;
-  qty: number;
-  saleMode: string;
-  weightUnit: string | null;
-}
+type CartLines = Array<{ itemId: string; qty: number }>;
 
-export interface AgentQuoteLine {
-  itemId: string;
-  name: string;
-  qty: number;
-  unitPricePaise: number;
-  linePaise: number;
-}
-
-export interface AgentQuote {
-  shopId: string;
-  lines: AgentQuoteLine[];
-  totalPaise: number;
-  currency: "INR";
+function requireShopId(shopId?: string): string {
+  const id = shopId ?? getActiveShop()?.id;
+  if (!id) throw new Error("No active shop");
+  return id;
 }
 
 export function agentListCatalog(opts?: {
@@ -40,15 +19,8 @@ export function agentListCatalog(opts?: {
   page?: number;
   pageSize?: number;
   q?: string;
-}): {
-  shopId: string;
-  items: AgentCatalogItem[];
-  page: number;
-  pageSize: number;
-  total: number;
-} {
-  const shopId = opts?.shopId ?? getActiveShop()?.id;
-  if (!shopId) throw new Error("No active shop");
+}) {
+  const shopId = requireShopId(opts?.shopId);
   const page = listInventory(shopId, {
     page: opts?.page,
     pageSize: opts?.pageSize ?? 50,
@@ -71,114 +43,70 @@ export function agentListCatalog(opts?: {
   };
 }
 
-export function agentQuoteCart(input: {
-  shopId?: string;
-  lines: Array<{ itemId: string; qty: number }>;
-}): AgentQuote {
-  const shopId = input.shopId ?? getActiveShop()?.id;
-  if (!shopId) throw new Error("No active shop");
-  if (!input.lines.length) throw new Error("Cart is empty");
-
-  const lines: AgentQuoteLine[] = [];
-  let totalPaise = 0;
-  for (const line of input.lines) {
-    if (!Number.isFinite(line.qty) || line.qty <= 0) {
-      throw new Error(`Invalid qty for ${line.itemId}`);
-    }
-    const item = getInventoryItem(line.itemId);
-    if (!item || item.shopId !== shopId) {
-      throw new Error(`Unknown item ${line.itemId}`);
-    }
-    if (item.unitPricePaise == null) {
-      throw new Error(`Item ${item.name} has no sell price`);
-    }
-    const linePaise = Math.round(item.unitPricePaise * line.qty);
-    lines.push({
-      itemId: item.id,
-      name: item.name,
-      qty: line.qty,
-      unitPricePaise: item.unitPricePaise,
-      linePaise,
-    });
-    totalPaise += linePaise;
-  }
-  if (totalPaise <= 0) throw new Error("Quote total must be positive");
-  return { shopId, lines, totalPaise, currency: "INR" };
+export function agentQuoteCart(input: { shopId?: string; lines: CartLines }) {
+  const shopId = requireShopId(input.shopId);
+  if (input.lines.length === 0) throw new Error("Cart is empty");
+  const planned = input.lines.map((l) => planLine(l.itemId, l.qty));
+  if (planned.some((l) => l.item.shopId !== shopId)) throw new Error("Unknown item for this shop");
+  const subtotalPaise = planned.reduce((s, l) => s + l.amountPaise, 0);
+  const totalPaise = totalForLines(planned);
+  return {
+    shopId,
+    lines: planned.map((l) => ({
+      itemId: l.item.id,
+      name: l.item.name,
+      qty: l.qty,
+      unitPricePaise: l.ratePaise,
+      linePaise: l.amountPaise,
+    })),
+    subtotalPaise,
+    gstAddedPaise: totalPaise - subtotalPaise,
+    totalPaise,
+    currency: "INR" as const,
+  };
 }
 
+function present(payment: PaymentDto) {
+  return {
+    payment,
+    amountPaise: payment.amountPaise,
+    upiUri: payment.upiUri,
+    qrPayload: payment.upiUri,
+    deepLinks: buildUpiDeepLinks(payment.upiUri),
+    provider: payment.providerId ?? "upi_direct",
+  };
+}
+
+/** A cart sells real stock under the same rules as the counter. An amount alone is a plain payment. */
 export async function agentCreatePayment(input: {
+  agentKeyId: string;
   amountPaise?: number;
-  lines?: Array<{ itemId: string; qty: number }>;
+  lines?: CartLines;
   shopId?: string;
   note?: string;
   merchantOrderId?: string;
   idempotencyKey?: string;
   confirmDuplicate?: boolean;
 }) {
-  let amountPaise = input.amountPaise;
-  let note = input.note;
-  let shopId = input.shopId;
-
-  if (input.lines?.length) {
-    const quote = agentQuoteCart({ shopId, lines: input.lines });
-    amountPaise = quote.totalPaise;
-    shopId = quote.shopId;
-    if (!note) {
-      note = quote.lines.map((l) => `${l.name}×${l.qty}`).join(", ").slice(0, 240);
-    }
+  const { amountPaise, lines, shopId, ...rest } = input;
+  if (lines?.length) {
+    agentQuoteCart({ shopId, lines });
+    const sale = await createSale({ ...rest, lines });
+    return present(sale.payment);
   }
-
   if (amountPaise == null) throw new Error("amountPaise or lines required");
-
-  const { provider } = await pickCheckoutProvider();
-  const payment = await createPayment({
-    amountPaise,
-    shopId,
-    note,
-    merchantOrderId: input.merchantOrderId,
-    idempotencyKey: input.idempotencyKey,
-    confirmDuplicate: input.confirmDuplicate,
-    providerId: provider.id,
-  });
-
-  const deepLinks =
-    payment.upiUri && payment.upiUri.startsWith("upi://")
-      ? buildUpiDeepLinks(payment.upiUri)
-      : {};
-
-  return {
-    payment,
-    amountPaise: payment.amountPaise,
-    upiUri: payment.upiUri,
-    qrPayload: payment.upiUri,
-    deepLinks,
-    provider: payment.providerId ?? provider.id,
-  };
+  return present(await createPayment({ ...rest, amountPaise, shopId }));
 }
 
-export async function agentGetPayment(id: string) {
-  const payment = getPayment(id);
+/** Only payments made with the same key. */
+export async function agentGetPayment(id: string, agentKeyId: string) {
+  const payment = getAgentPayment(id, agentKeyId);
   if (!payment) return null;
-  const providerId = payment.providerId ?? "upi_direct";
-  const provider = getProvider(providerId);
-  const providerStatus = provider ? await provider.getStatus(id) : null;
-  const deepLinks =
-    payment.upiUri && payment.upiUri.startsWith("upi://")
-      ? buildUpiDeepLinks(payment.upiUri)
-      : {};
+  const provider = getProvider(payment.providerId ?? "upi_direct");
   return {
-    payment,
-    amountPaise: payment.amountPaise,
-    upiUri: payment.upiUri,
-    qrPayload: payment.upiUri,
-    deepLinks,
-    provider: providerId,
-    providerStatus,
+    ...present(payment),
+    providerStatus: provider ? await provider.getStatus(id) : null,
   };
-}
-
-export async function agentConfirmPayment(id: string) {
-  return merchantConfirm(id);
 }
 
 export { SameAmountInProgressError };

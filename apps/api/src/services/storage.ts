@@ -1,235 +1,217 @@
 import fs from "node:fs";
 import path from "node:path";
+import Database from "better-sqlite3";
 import { config } from "../config.js";
 import { getDb } from "../db/schema.js";
-import { encryptSecret, tryDecryptSecret } from "../lib/secrets.js";
-import { assertCanEditStorageSecrets } from "./staff.js";
+import { istDate } from "../lib/ist.js";
 
-export type StorageMode = "local_only" | "local_replica" | "hybrid" | "online_primary";
+/** Older installs may hold "hybrid" or "online_primary"; both ran the same file backup. */
+export type StorageMode = "local_only" | "local_replica";
 
-export type OnlinePrimaryStatus =
-  | "disabled"
-  | "configured_sqlite_primary"
-  | "misconfigured"
-  | "unreachable";
+const DAILY_COPIES = 7;
 
 export interface StorageSettingsDto {
   mode: StorageMode;
   secondaryPath: string | null;
-  onlinePrimaryEnabled: boolean;
-  onlineConnectionConfigured: boolean;
-  onlinePrimaryStatus: OnlinePrimaryStatus;
   primaryPath: string;
-  primaryExists: boolean;
   primarySizeBytes: number | null;
-  secondaryExists: boolean;
   secondarySizeBytes: number | null;
+  /** Older copies kept beside the backup, newest first. */
+  dailyCopies: string[];
   lastBackupAt: string | null;
   lastBackupError: string | null;
   backupIntervalMs: number;
   updatedAt: string;
-  sliceNote: string | null;
-  conflictPolicy: string;
 }
 
 interface StorageRow {
   mode: string;
   secondary_path: string | null;
-  online_primary_enabled: number;
-  online_connection_enc: string | null;
   last_backup_at: string | null;
   last_backup_error: string | null;
   updated_at: string;
 }
 
-const CONFLICT_POLICY =
-  "Writes always hit local SQLite primary. Secondary backup is async file-copy (eventual consistency). " +
-  "If secondary fails, checkout continues. Online Postgres DSN is stored encrypted; Slice 2 keeps SQLite as " +
-  "authoritative primary — Postgres is a configured secondary/target for Slice 3+ failover. On restore, " +
-  "prefer the newer primary mtime; never merge row-level conflicts automatically.";
+const row = () =>
+  getDb().prepare("SELECT * FROM storage_settings WHERE id = 1").get() as StorageRow;
 
-function fileMeta(p: string): { exists: boolean; size: number | null } {
+function sizeOf(p: string): number | null {
   try {
-    const st = fs.statSync(p);
-    return { exists: true, size: st.size };
+    return fs.statSync(p).size;
   } catch {
-    return { exists: false, size: null };
+    return null;
   }
 }
 
-function probePostgresDsn(dsn: string): OnlinePrimaryStatus {
-  // Thin path: validate shape only; do not open a real PG socket without the driver.
-  // Marks configured when DSN looks like postgres://… — unreachable if clearly invalid.
-  if (!/^postgres(ql)?:\/\//i.test(dsn)) return "misconfigured";
-  return "configured_sqlite_primary";
+function dailyParts(dest: string) {
+  const ext = path.extname(dest);
+  return { dir: path.dirname(dest), stem: path.basename(dest, ext), ext };
+}
+
+function dailyCopies(dest: string): string[] {
+  const { dir, stem, ext } = dailyParts(dest);
+  const isDaily = (f: string) =>
+    f.startsWith(`${stem}-`) && /^\d{4}-\d{2}-\d{2}$/.test(f.slice(stem.length + 1, f.length - ext.length)) && f.endsWith(ext);
+  try {
+    return fs.readdirSync(dir).filter(isDaily).sort().reverse().map((f) => path.join(dir, f));
+  } catch {
+    return [];
+  }
 }
 
 export function getStorageSettings(): StorageSettingsDto {
-  const row = getDb()
-    .prepare("SELECT * FROM storage_settings WHERE id = 1")
-    .get() as StorageRow;
-  const primary = fileMeta(config.dbPath);
-  const secondary = row.secondary_path ? fileMeta(path.resolve(row.secondary_path)) : {
-    exists: false,
-    size: null,
+  const r = row();
+  const dest = r.secondary_path ? path.resolve(r.secondary_path) : null;
+  return {
+    mode: r.mode === "local_only" ? "local_only" : "local_replica",
+    secondaryPath: r.secondary_path,
+    primaryPath: path.resolve(config.dbPath),
+    primarySizeBytes: sizeOf(config.dbPath),
+    secondarySizeBytes: dest ? sizeOf(dest) : null,
+    dailyCopies: dest ? dailyCopies(dest) : [],
+    lastBackupAt: r.last_backup_at,
+    lastBackupError: r.last_backup_error,
+    backupIntervalMs: config.storageBackupIntervalMs,
+    updatedAt: r.updated_at,
   };
-  const onlineEnabled = row.online_primary_enabled === 1;
-  const plain = tryDecryptSecret(row.online_connection_enc);
-  const hasConn = Boolean(plain);
+}
 
-  let onlinePrimaryStatus: OnlinePrimaryStatus = "disabled";
-  let sliceNote: string | null = null;
-  if (onlineEnabled || row.mode === "online_primary" || row.mode === "hybrid") {
-    if (!hasConn || !plain) {
-      onlinePrimaryStatus = "misconfigured";
-      sliceNote = "Online flag on but no encrypted DSN saved.";
-    } else {
-      onlinePrimaryStatus = probePostgresDsn(plain);
-      sliceNote =
-        "Postgres DSN stored encrypted. Local SQLite remains write primary in Slice 2; " +
-        "DSN is ready for replica/failover work. See conflict policy.";
+function isSqliteFile(p: string): boolean {
+  const fd = fs.openSync(p, "r");
+  try {
+    const head = Buffer.alloc(16);
+    fs.readSync(fd, head, 0, 16, 0);
+    return head.toString("latin1").startsWith("SQLite format 3");
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** Follow links in the folder part, so a linked folder cannot hide the live file. */
+function realTarget(p: string): string {
+  const full = path.resolve(p);
+  try {
+    return fs.realpathSync(full);
+  } catch {
+    try {
+      return path.join(fs.realpathSync(path.dirname(full)), path.basename(full));
+    } catch {
+      return full;
     }
   }
+}
 
-  return {
-    mode: row.mode as StorageMode,
-    secondaryPath: row.secondary_path,
-    onlinePrimaryEnabled: onlineEnabled,
-    onlineConnectionConfigured: hasConn,
-    onlinePrimaryStatus,
-    primaryPath: config.dbPath,
-    primaryExists: primary.exists,
-    primarySizeBytes: primary.size,
-    secondaryExists: secondary.exists,
-    secondarySizeBytes: secondary.size,
-    lastBackupAt: row.last_backup_at,
-    lastBackupError: row.last_backup_error,
-    backupIntervalMs: config.storageBackupIntervalMs,
-    updatedAt: row.updated_at,
-    sliceNote,
-    conflictPolicy: CONFLICT_POLICY,
-  };
+/** Refuse a backup path that would destroy the shop's data or somebody else's file. */
+export function assertSafeBackupPath(input: string): string {
+  const dest = path.resolve(input);
+  if (!/\.(sqlite|sqlite3|db)$/i.test(dest)) {
+    throw new Error("The backup file name must end in .sqlite");
+  }
+  const live = realTarget(config.dbPath);
+  if (realTarget(dest).toLowerCase() === live.toLowerCase()) {
+    throw new Error("That is the live database. Choose another folder, best on another disk.");
+  }
+  if (fs.existsSync(dest)) {
+    const [a, b] = [fs.statSync(dest), fs.statSync(config.dbPath)];
+    if (a.ino === b.ino && a.dev === b.dev && a.ino !== 0) {
+      throw new Error("That is the live database. Choose another folder, best on another disk.");
+    }
+    if (!a.isFile() || (a.size > 0 && !isSqliteFile(dest))) {
+      throw new Error("That file already exists and is not a backup. Choose another name.");
+    }
+  }
+  return dest;
 }
 
 export function updateStorageSettings(input: {
   mode?: StorageMode;
   secondaryPath?: string | null;
-  onlinePrimaryEnabled?: boolean;
-  onlineConnectionString?: string | null;
 }): StorageSettingsDto {
-  if (
-    input.onlineConnectionString !== undefined ||
-    input.mode !== undefined ||
-    input.onlinePrimaryEnabled !== undefined
-  ) {
-    assertCanEditStorageSecrets();
-  }
-
   const current = getStorageSettings();
-  const mode = input.mode ?? current.mode;
   const secondaryPath =
-    input.secondaryPath !== undefined ? input.secondaryPath : current.secondaryPath;
-  const onlinePrimaryEnabled =
-    input.onlinePrimaryEnabled !== undefined
-      ? input.onlinePrimaryEnabled
-      : current.onlinePrimaryEnabled;
-
-  let onlineEnc: string | null | undefined;
-  if (input.onlineConnectionString !== undefined) {
-    onlineEnc =
-      input.onlineConnectionString && input.onlineConnectionString.length > 0
-        ? encryptSecret(input.onlineConnectionString)
-        : null;
+    input.secondaryPath === undefined ? current.secondaryPath : input.secondaryPath;
+  const mode = input.mode ?? current.mode;
+  if (secondaryPath) assertSafeBackupPath(secondaryPath);
+  if (mode === "local_replica" && !secondaryPath) {
+    throw new Error("Choose where to save the backup first.");
   }
-
-  const now = new Date().toISOString();
-  if (onlineEnc !== undefined) {
-    getDb()
-      .prepare(
-        `UPDATE storage_settings SET mode = ?, secondary_path = ?, online_primary_enabled = ?,
-         online_connection_enc = ?, updated_at = ? WHERE id = 1`
-      )
-      .run(mode, secondaryPath, onlinePrimaryEnabled ? 1 : 0, onlineEnc, now);
-  } else {
-    getDb()
-      .prepare(
-        `UPDATE storage_settings SET mode = ?, secondary_path = ?, online_primary_enabled = ?,
-         updated_at = ? WHERE id = 1`
-      )
-      .run(mode, secondaryPath, onlinePrimaryEnabled ? 1 : 0, now);
-  }
-
+  getDb()
+    .prepare(
+      `UPDATE storage_settings SET mode = ?, secondary_path = ?, last_backup_error = NULL, updated_at = ? WHERE id = 1`
+    )
+    .run(mode, secondaryPath, new Date().toISOString());
   return getStorageSettings();
 }
 
-/** WAL-aware copy of primary SQLite to secondary path. Failures never throw to callers of checkout. */
-export function runSecondaryBackup(): {
+function removeSidecars(file: string) {
+  for (const suffix of ["-wal", "-shm", "-journal"]) fs.rmSync(file + suffix, { force: true });
+}
+
+/** Throws unless the file opens, passes SQLite's own check and holds NXPayment data. */
+export function assertGoodCopy(file: string): number {
+  const copy = new Database(file, { readonly: true, fileMustExist: true });
+  try {
+    const check = copy.pragma("integrity_check", { simple: true });
+    if (check !== "ok") throw new Error(`The copy is damaged: ${String(check)}`);
+    return (copy.prepare("SELECT COUNT(*) AS c FROM payments").get() as { c: number }).c;
+  } finally {
+    copy.close();
+  }
+}
+
+let running: Promise<BackupResult> | null = null;
+
+export interface BackupResult {
   ok: boolean;
   copiedTo: string | null;
   error: string | null;
   bytes: number | null;
-} {
-  const settings = getStorageSettings();
-  if (!settings.secondaryPath) {
-    return { ok: false, copiedTo: null, error: "secondary_path_not_set", bytes: null };
-  }
-  if (settings.mode === "local_only") {
-    // Still allow manual backup if path set
-  }
+}
 
-  const dest = path.resolve(settings.secondaryPath);
-  const tmp = `${dest}.tmp-${process.pid}-${Date.now()}`;
+/** Copy the live database, check the copy, then swap it in. Never throws. */
+export function runSecondaryBackup(): Promise<BackupResult> {
+  running ??= backup().finally(() => {
+    running = null;
+  });
+  return running;
+}
+
+async function backup(): Promise<BackupResult> {
+  const target = row().secondary_path;
+  if (!target) {
+    return { ok: false, copiedTo: null, error: "Choose where to save the backup first.", bytes: null };
+  }
+  const tmp = `${path.resolve(target)}.part-${process.pid}`;
   try {
+    const dest = assertSafeBackupPath(target);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
-    try {
-      getDb().pragma("wal_checkpoint(PASSIVE)");
-    } catch {
-      /* best-effort */
-    }
-    fs.copyFileSync(config.dbPath, tmp);
-    for (const suffix of ["-wal", "-shm"]) {
-      const src = config.dbPath + suffix;
-      if (fs.existsSync(src)) {
-        fs.copyFileSync(src, tmp + suffix);
-      }
-    }
+    // SQLite's own backup includes writes still in the -wal file, so one file is enough to restore.
+    await getDb().backup(tmp);
+    assertGoodCopy(tmp);
+    removeSidecars(tmp);
     fs.renameSync(tmp, dest);
-    for (const suffix of ["-wal", "-shm"]) {
-      const t = tmp + suffix;
-      if (fs.existsSync(t)) {
-        fs.renameSync(t, dest + suffix);
-      }
-    }
-    const size = fileMeta(dest).size;
-    const now = new Date().toISOString();
+    removeSidecars(dest);
+
+    const { dir, stem, ext } = dailyParts(dest);
+    const daily = path.join(dir, `${stem}-${istDate()}${ext}`);
+    fs.copyFileSync(dest, `${daily}.part`);
+    fs.renameSync(`${daily}.part`, daily);
+    for (const old of dailyCopies(dest).slice(DAILY_COPIES)) fs.rmSync(old, { force: true });
+
     getDb()
-      .prepare(
-        `UPDATE storage_settings SET last_backup_at = ?, last_backup_error = NULL, updated_at = ? WHERE id = 1`
-      )
-      .run(now, now);
-    return { ok: true, copiedTo: dest, error: null, bytes: size };
+      .prepare("UPDATE storage_settings SET last_backup_at = ?, last_backup_error = NULL WHERE id = 1")
+      .run(new Date().toISOString());
+    return { ok: true, copiedTo: dest, error: null, bytes: sizeOf(dest) };
   } catch (err) {
-    try {
-      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
-    } catch {
-      /* ignore */
-    }
+    fs.rmSync(tmp, { force: true });
+    removeSidecars(tmp);
     const message = err instanceof Error ? err.message : String(err);
-    const now = new Date().toISOString();
-    getDb()
-      .prepare(
-        `UPDATE storage_settings SET last_backup_error = ?, updated_at = ? WHERE id = 1`
-      )
-      .run(message, now);
+    getDb().prepare("UPDATE storage_settings SET last_backup_error = ? WHERE id = 1").run(message);
     return { ok: false, copiedTo: null, error: message, bytes: null };
   }
 }
 
-/** Whether the periodic backup job should run for the current mode. */
 export function shouldRunPeriodicBackup(): boolean {
   const s = getStorageSettings();
-  return Boolean(
-    s.secondaryPath &&
-      (s.mode === "local_replica" || s.mode === "hybrid" || s.mode === "online_primary")
-  );
+  return s.mode === "local_replica" && !!s.secondaryPath;
 }

@@ -15,11 +15,14 @@ export function basePerDisplay(unit: WeightUnit): number {
   return 1;
 }
 
+/** Stop 0.07 kg from becoming 70.00000000000001 g. A thousandth of a gram is finer than any shop scale. */
+export const roundBase = (qty: number) => Math.round(qty * 1000) / 1000;
+
 export function toBaseQty(qtyDisplay: number, unit: WeightUnit): number {
   if (!Number.isFinite(qtyDisplay) || qtyDisplay < 0) {
     throw new Error("weight qty must be a non-negative number");
   }
-  return qtyDisplay * basePerDisplay(unit);
+  return roundBase(qtyDisplay * basePerDisplay(unit));
 }
 
 export function fromBaseQty(qtyBase: number, unit: WeightUnit): number {
@@ -84,11 +87,6 @@ export function computeWeightProfit(opts: {
 }
 
 export function formatWeightLabel(weightDisplay: number, unit: WeightUnit): string {
-  const n =
-    weightDisplay >= 10
-      ? weightDisplay.toFixed(2)
-      : weightDisplay >= 1
-        ? weightDisplay.toFixed(3)
-        : weightDisplay.toFixed(3);
+  const n = weightDisplay.toFixed(3);
   return `${n.replace(/\.?0+$/, "") || "0"} ${unit}`;
 }

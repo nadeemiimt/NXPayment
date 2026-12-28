@@ -13,12 +13,14 @@ import {
   updateLoyaltyRules,
 } from "../services/loyalty.js";
 
+const OWNER = { config: { access: "owner" as const } };
+
 export async function loyaltyRoutes(app: FastifyInstance) {
   app.get("/api/merchant/loyalty/rules", async () => {
     return { rules: getLoyaltyRules() };
   });
 
-  app.put("/api/merchant/loyalty/rules", async (req, reply) => {
+  app.put("/api/merchant/loyalty/rules", OWNER, async (req, reply) => {
     const parsed = z
       .object({
         pointsPerRupee: z.number().nonnegative().optional(),
@@ -40,7 +42,7 @@ export async function loyaltyRoutes(app: FastifyInstance) {
     return {
       customers: listCustomers({
         q: q.q,
-        limit: q.limit ? Number(q.limit) : 100,
+        limit: Number(q.limit) || 100,
       }),
     };
   });
@@ -65,7 +67,7 @@ export async function loyaltyRoutes(app: FastifyInstance) {
 
   app.get("/api/merchant/loyalty/customers/by-phone/:phone", async (req, reply) => {
     const { phone } = req.params as { phone: string };
-    const customer = findCustomerByPhone(decodeURIComponent(phone));
+    const customer = findCustomerByPhone(phone);
     if (!customer) return reply.code(404).send({ error: "not_found" });
     return {
       customer,
@@ -81,93 +83,39 @@ export async function loyaltyRoutes(app: FastifyInstance) {
     return { customer, nextBestOffer: getNextBestOffer(id) };
   });
 
-  app.get("/api/merchant/loyalty/customers/:id/next-offer", async (req, reply) => {
-    const { id } = req.params as { id: string };
-    const offer = getNextBestOffer(id);
-    if (!offer) return reply.code(404).send({ error: "not_found" });
-    return { offer };
-  });
-
   app.post("/api/merchant/loyalty/customers/:id/accept-offer", async (req, reply) => {
     const { id } = req.params as { id: string };
-    const parsed = z
-      .object({
-        offerId: z.string().min(1),
-        kind: z.enum(["discount_paise", "points_bonus"]),
-        discountPaise: z.number().int().nonnegative().optional(),
-        pointsBonus: z.number().int().nonnegative().optional(),
-        paymentId: z.string().optional(),
-        amountPaise: z.number().int().positive().optional(),
-      })
-      .safeParse(req.body);
+    const parsed = z.object({ offerId: z.string().min(1) }).safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: "invalid_body", details: parsed.error.flatten() });
     }
     try {
-      const result = acceptNextBestOffer({
-        customerId: id,
-        ...parsed.data,
-      });
-      return { result };
+      return { result: acceptNextBestOffer({ customerId: id, offerId: parsed.data.offerId }) };
     } catch (err) {
-      return reply
-        .code(400)
-        .send({ error: "accept_failed", message: (err as Error).message });
+      return reply.code(409).send({ error: "accept_failed", message: (err as Error).message });
     }
   });
 
-  app.post("/api/merchant/loyalty/customers/:id/purchase", async (req, reply) => {
+  app.post("/api/merchant/loyalty/customers/:id/purchase", OWNER, async (req, reply) => {
     const { id } = req.params as { id: string };
     const parsed = z
       .object({
         amountPaise: z.number().int().positive(),
-        paymentId: z.string().optional(),
         pointsToRedeem: z.number().int().nonnegative().optional(),
       })
+      .strict()
       .safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: "invalid_body", details: parsed.error.flatten() });
     }
     try {
-      const result = recordPurchase({
-        customerId: id,
-        amountPaise: parsed.data.amountPaise,
-        paymentId: parsed.data.paymentId,
-        pointsToRedeem: parsed.data.pointsToRedeem,
-      });
-      return { result };
+      return { result: recordPurchase({ customerId: id, ...parsed.data }) };
     } catch (err) {
       return reply.code(400).send({ error: "purchase_failed", message: (err as Error).message });
     }
   });
 
-  app.get("/api/merchant/loyalty/nudges", async () => {
+  app.get("/api/merchant/loyalty/nudges", OWNER, async () => {
     return { nudges: loyaltyNudges() };
-  });
-
-  app.post("/api/merchant/loyalty/encourage", async (req, reply) => {
-    const parsed = z
-      .object({
-        customerId: z.string(),
-        channel: z.enum(["note", "whatsapp_stub"]),
-        message: z.string().max(500),
-      })
-      .safeParse(req.body);
-    if (!parsed.success) {
-      return reply.code(400).send({ error: "invalid_body", details: parsed.error.flatten() });
-    }
-    const customer = getCustomer(parsed.data.customerId);
-    if (!customer) return reply.code(404).send({ error: "not_found" });
-    return {
-      ok: true,
-      channel: parsed.data.channel,
-      stub: parsed.data.channel === "whatsapp_stub",
-      to: customer.phone,
-      message: parsed.data.message,
-      note:
-        parsed.data.channel === "whatsapp_stub"
-          ? "WhatsApp send is a stub — message prepared only."
-          : "Manual encourage note recorded in response (no persistence beyond ledger in Slice 2).",
-    };
   });
 }
