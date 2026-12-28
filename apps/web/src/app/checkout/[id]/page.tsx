@@ -8,8 +8,9 @@ import { SiteHeader } from "@/components/site-header";
 import { NxAtmosphere } from "@/components/nx-atmosphere";
 import { NxLogo } from "@/components/nx-logo";
 import { Button } from "@/components/ui/button";
-import { api, type Payment, type PaymentStatus } from "@/lib/api";
-import { formatInr } from "@/lib/utils";
+import { api, serverNow, type ApiError, type Payment, type PaymentStatus } from "@/lib/api";
+import { usePoll } from "@/lib/use-poll";
+import { copyText, formatCountdown, formatDateTime, formatInr } from "@/lib/utils";
 
 const TERMINAL: PaymentStatus[] = ["SUCCESS", "FAILED", "EXPIRED", "CANCELLED"];
 
@@ -51,7 +52,7 @@ export default function CheckoutStatusPage() {
   const params = useParams<{ id: string }>();
   const [payment, setPayment] = useState<Payment | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(serverNow);
   const [qrSize, setQrSize] = useState(220);
 
   useEffect(() => {
@@ -64,32 +65,36 @@ export default function CheckoutStatusPage() {
     return () => window.removeEventListener("resize", update);
   }, []);
 
-  useEffect(() => {
-    let alive = true;
-    const tick = async () => {
+  usePoll(
+    async () => {
       try {
         const { payment: p } = await api.getPayment(params.id);
-        if (alive) setPayment(p);
+        setPayment(p);
+        setNow(serverNow());
+        setError(null);
+        return TERMINAL.includes(p.status);
       } catch (err) {
-        if (alive) setError(err instanceof Error ? err.message : "Failed to load");
+        setError((err as Error).message);
+        return (err as ApiError).status === 404;
       }
-    };
-    tick();
-    const poll = setInterval(tick, 1500);
-    const clock = setInterval(() => setNow(Date.now()), 1000);
-    return () => {
-      alive = false;
-      clearInterval(poll);
-      clearInterval(clock);
-    };
-  }, [params.id]);
+    },
+    1500,
+    params.id
+  );
+
+  const finished = !!payment && TERMINAL.includes(payment.status);
+  useEffect(() => {
+    if (finished) return;
+    const clock = setInterval(() => setNow(serverNow()), 1000);
+    return () => clearInterval(clock);
+  }, [finished]);
 
   const remainingMs = useMemo(() => {
     if (!payment) return 0;
     return Math.max(0, new Date(payment.expiresAt).getTime() - now);
   }, [payment, now]);
 
-  if (error) {
+  if (error && !payment) {
     return (
       <main className="relative min-h-screen overflow-x-hidden">
         <NxAtmosphere />
@@ -139,10 +144,11 @@ export default function CheckoutStatusPage() {
           <div className="nx-rise mt-6 border-t border-[var(--nx-line)] pt-6 sm:mt-8">
             <h2 className="font-display text-xl sm:text-2xl">{copy.title}</h2>
             <p className="mt-2 text-sm text-[var(--nx-muted)]">{copy.body}</p>
+            {error && <p className="mt-2 text-sm text-[#9B2C2C]">Reconnecting to the shop…</p>}
 
             {waiting && (
               <>
-                <div className="mt-6 flex justify-center rounded-xl bg-[var(--nx-mist)]/80 p-4 sm:p-6">
+                <div className="mt-6 flex justify-center rounded-xl bg-[var(--nx-mist)] p-4 sm:p-6">
                   <QRCodeSVG
                     value={payment.upiUri}
                     size={qrSize}
@@ -158,7 +164,7 @@ export default function CheckoutStatusPage() {
                   <Button
                     variant="outline"
                     className="min-h-12 flex-1"
-                    onClick={() => navigator.clipboard.writeText(payment.upiUri)}
+                    onClick={() => copyText(payment.upiUri)}
                   >
                     Copy UPI link
                   </Button>
@@ -168,17 +174,17 @@ export default function CheckoutStatusPage() {
                   Waiting for merchant to confirm this amount
                 </div>
                 <p className="mt-2 text-xs text-[var(--nx-muted)]">
-                  Session expires in {Math.ceil(remainingMs / 1000)}s
+                  Open for {formatCountdown(remainingMs)}
                 </p>
               </>
             )}
 
             {payment.status === "SUCCESS" && (
-              <div className="mt-6 rounded-xl bg-[var(--nx-mist)]/80 px-4 py-5 text-center">
+              <div className="mt-6 rounded-xl bg-[var(--nx-mist)] px-4 py-5 text-center">
                 <p className="font-display text-3xl text-[var(--nx-accent)]">Success</p>
                 <p className="mt-1 text-sm text-[var(--nx-muted)]">
                   Confirmed{" "}
-                  {payment.confirmedAt ? new Date(payment.confirmedAt).toLocaleString() : ""}
+                  {payment.confirmedAt ? formatDateTime(payment.confirmedAt) : ""}
                 </p>
               </div>
             )}

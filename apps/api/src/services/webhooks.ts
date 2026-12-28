@@ -43,10 +43,9 @@ export async function dispatchTerminalWebhook(
         body,
         "skipped_no_url",
         null,
-        "No webhook URL configured — payload logged only",
+        "No webhook URL set",
         createdAt
       );
-    console.log(`[webhook:skip] ${event} payment=${payment.id}`, payload);
     return { skipped: true, deliveryId };
   }
 
@@ -60,6 +59,8 @@ export async function dispatchTerminalWebhook(
           "X-NXPayment-Event": event,
         },
         body,
+        redirect: "error",
+        signal: AbortSignal.timeout(config.webhookTimeoutMs),
       });
       const text = await res.text().catch(() => "");
       getDb()
@@ -81,7 +82,6 @@ export async function dispatchTerminalWebhook(
       if (!res.ok) {
         throw new Error(`Webhook HTTP ${res.status}: ${text.slice(0, 200)}`);
       }
-      console.log(`[webhook:ok] ${event} payment=${payment.id} status=${res.status}`);
     });
     return { skipped: false, deliveryId };
   } catch (err) {
@@ -107,7 +107,6 @@ export async function dispatchTerminalWebhook(
           createdAt
         );
     }
-    console.error(`[webhook:err] ${event} payment=${payment.id}`, message);
     return { skipped: false, deliveryId, error: message };
   }
 }

@@ -2,8 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { api, type Shop } from "@/lib/api";
+import { useRole } from "@/components/auth-gate";
 
 export function ShopSwitcher() {
+  const role = useRole();
   const [shops, setShops] = useState<Shop[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -15,13 +17,15 @@ export function ShopSwitcher() {
   }
 
   useEffect(() => {
-    load().catch(() => undefined);
+    const reload = () => load().catch(() => undefined);
+    reload();
+    window.addEventListener("nx-shop-changed", reload);
+    return () => window.removeEventListener("nx-shop-changed", reload);
   }, []);
 
-  if (shops.length <= 1) {
-    return shops[0] ? (
-      <span className="text-xs text-[var(--nx-muted)]">{shops[0].name}</span>
-    ) : null;
+  if (shops.length <= 1 || role !== "owner") {
+    const current = shops.find((s) => s.id === activeId) ?? shops[0];
+    return current ? <span className="text-xs text-[var(--nx-muted)]">{current.name}</span> : null;
   }
 
   return (

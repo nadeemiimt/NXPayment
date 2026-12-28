@@ -45,12 +45,12 @@ export function checkMargin(input: MarginCheckInput): MarginCheckResult {
       marginPercent,
       belowCost: true,
       underMinMargin,
-      message: `Sell ${sell} paise is below cost ${cost} paise — loss of ${-profit} paise`,
+      message: `This price is below cost. You would lose ₹${(-profit / 100).toFixed(2)}.`,
     };
   }
 
   if (underMinMargin) {
-    const msg = `Margin ${marginPercent!.toFixed(1)}% is under shop minimum ${min}%`;
+    const msg = `Margin is ${marginPercent!.toFixed(1)}%, under your minimum of ${min}%.`;
     if (input.underMarginMode === "block") {
       return {
         action: "block",

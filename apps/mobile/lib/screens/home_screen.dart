@@ -7,19 +7,18 @@ import 'tally_screen.dart';
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
     super.key,
-    required this.apiUrl,
-    required this.onReset,
+    required this.api,
+    required this.onLoggedOut,
   });
 
-  final String apiUrl;
-  final VoidCallback onReset;
+  final NxApi api;
+  final VoidCallback onLoggedOut;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  late final NxApi _api;
   int _pending = 0;
   Tally? _tally;
   String? _error;
@@ -27,22 +26,33 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    _api = NxApi(baseUrl: widget.apiUrl);
     _refresh();
   }
 
   Future<void> _refresh() async {
     try {
-      final pending = await _api.pending();
-      final tally = await _api.tally();
+      final pending = await widget.api.pending();
+      final tally = widget.api.session.isOwner ? await widget.api.tally() : null;
+      if (!mounted) return;
       setState(() {
         _pending = pending.length;
         _tally = tally;
         _error = null;
       });
-    } catch (e) {
-      setState(() => _error = e.toString());
+    } on LoggedOut {
+      widget.onLoggedOut();
+    } on Object catch (e) {
+      if (mounted) setState(() => _error = e.toString());
     }
+  }
+
+  Future<void> _logOut() async {
+    try {
+      await widget.api.logout();
+    } on Object {
+      // Offline: forget the login on this phone anyway.
+    }
+    widget.onLoggedOut();
   }
 
   @override
@@ -52,7 +62,7 @@ class _HomeScreenState extends State<HomeScreen> {
         title: const Text('NXPayment Merchant'),
         actions: [
           IconButton(onPressed: _refresh, icon: const Icon(Icons.refresh)),
-          IconButton(onPressed: widget.onReset, icon: const Icon(Icons.settings)),
+          IconButton(onPressed: _logOut, tooltip: 'Log out', icon: const Icon(Icons.logout)),
         ],
       ),
       body: RefreshIndicator(
@@ -77,7 +87,7 @@ class _HomeScreenState extends State<HomeScreen> {
               Text('Tally', style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 8),
               Text(
-                'Success ${_tally!.successCount} · Failed ${_tally!.failedCount} · '
+                'Paid ${_tally!.successCount} · Rejected ${_tally!.failedCount} · '
                 'Sales ₹${(_tally!.totalSalesPaise / 100).toStringAsFixed(2)}',
               ),
             ],
@@ -90,7 +100,7 @@ class _HomeScreenState extends State<HomeScreen> {
               onPressed: () async {
                 await Navigator.of(context).push(
                   MaterialPageRoute(
-                    builder: (_) => PendingScreen(api: _api),
+                    builder: (_) => PendingScreen(api: widget.api, onLoggedOut: widget.onLoggedOut),
                   ),
                 );
                 _refresh();
@@ -102,10 +112,11 @@ class _HomeScreenState extends State<HomeScreen> {
               child: const Text('Review pending'),
             ),
             const SizedBox(height: 12),
-            OutlinedButton(
+            if (widget.api.session.isOwner)
+              OutlinedButton(
               onPressed: () {
                 Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => TallyScreen(api: _api)),
+                  MaterialPageRoute(builder: (_) => TallyScreen(api: widget.api, onLoggedOut: widget.onLoggedOut)),
                 );
               },
               style: OutlinedButton.styleFrom(

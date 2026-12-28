@@ -1,93 +1,138 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
+import { api } from "@/lib/api";
+import { useRole } from "@/components/auth-gate";
 import { ShopSwitcher } from "@/components/shop-switcher";
 
-const links = [
-  { href: "/merchant", label: "Home" },
-  { href: "/merchant/pending", label: "Confirm" },
-  { href: "/merchant/payments", label: "Payments" },
-  { href: "/merchant/reports", label: "Reports" },
+interface NavLink {
+  href: string;
+  label: string;
+  /** Cashiers see it too. */
+  staff?: boolean;
+  /** Always visible. Everything else sits under More. */
+  daily?: boolean;
+}
+
+const links: NavLink[] = [
+  { href: "/merchant", label: "Home", staff: true, daily: true },
+  { href: "/merchant/pending", label: "Confirm", staff: true, daily: true },
+  { href: "/merchant/payments", label: "Payments", staff: true, daily: true },
+  { href: "/merchant/inventory", label: "Inventory", staff: true, daily: true },
+  { href: "/merchant/reports", label: "Reports", daily: true },
+  { href: "/merchant/loyalty", label: "Loyalty", staff: true },
   { href: "/merchant/insights", label: "Insights" },
-  { href: "/merchant/inventory", label: "Inventory" },
-  { href: "/merchant/loyalty", label: "Loyalty" },
-  { href: "/merchant/shops", label: "Shops" },
-  { href: "/merchant/storage", label: "Storage" },
-  { href: "/merchant/receipts", label: "Receipts" },
   { href: "/merchant/tally", label: "Tally" },
+  { href: "/merchant/shops", label: "Shops" },
+  { href: "/merchant/receipts", label: "Receipts" },
+  { href: "/merchant/storage", label: "Backup" },
+  { href: "/merchant/devices", label: "Devices" },
   { href: "/merchant/onboarding", label: "Setup" },
 ];
 
-function NavLinks({
-  pathname,
-  className,
-}: {
-  pathname: string;
-  className?: string;
-}) {
+const isActive = (href: string, pathname: string) =>
+  pathname === href || (href !== "/merchant" && pathname.startsWith(`${href}/`));
+
+const entryClass = (active: boolean) =>
+  cn(
+    "nx-tap inline-flex items-center justify-center rounded-md px-3 text-sm whitespace-nowrap",
+    active
+      ? "bg-[var(--nx-ink)] text-[var(--nx-paper)]"
+      : "text-[var(--nx-muted)] hover:bg-[var(--nx-mist)] hover:text-[var(--nx-ink)]"
+  );
+
+function Entry({ link, pathname, className }: { link: NavLink; pathname: string; className?: string }) {
+  const active = isActive(link.href, pathname);
   return (
-    <div className={className}>
-      {links.map((l) => {
-        const active =
-          l.href === "/merchant"
-            ? pathname === "/merchant"
-            : pathname === l.href || pathname.startsWith(l.href + "/");
-        return (
-          <Link
-            key={l.href}
-            href={l.href}
-            className={cn(
-              "nx-tap inline-flex items-center rounded-md px-3 text-sm whitespace-nowrap",
-              active
-                ? "bg-[var(--nx-ink)] text-[var(--nx-paper)]"
-                : "text-[var(--nx-muted)] hover:bg-[var(--nx-mist)] hover:text-[var(--nx-ink)]"
-            )}
-          >
-            {l.label}
-          </Link>
-        );
-      })}
+    <Link
+      href={link.href}
+      aria-current={active ? "page" : undefined}
+      className={cn(entryClass(active), className)}
+    >
+      {link.label}
+    </Link>
+  );
+}
+
+function More({ items, pathname }: { items: NavLink[]; pathname: string }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (e: PointerEvent) => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      button.current?.focus();
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <div ref={box} className="relative">
+      <button
+        ref={button}
+        type="button"
+        aria-expanded={open}
+        aria-controls="merchant-more"
+        className={cn(entryClass(items.some((l) => isActive(l.href, pathname))), "w-full gap-1.5")}
+        onClick={() => setOpen(!open)}
+      >
+        More <span aria-hidden>▾</span>
+      </button>
+      {open && (
+        <div
+          id="merchant-more"
+          className="absolute right-0 z-30 mt-1 flex w-48 flex-col gap-1 rounded-lg border border-[var(--nx-line)] bg-white p-2 shadow-lg md:left-0 md:right-auto"
+          onClick={() => setOpen(false)}
+        >
+          {items.map((l) => (
+            <Entry key={l.href} link={l} pathname={pathname} className="justify-start" />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
 export function MerchantNav() {
   const pathname = usePathname();
-  const activeLabel =
-    links.find((l) =>
-      l.href === "/merchant"
-        ? pathname === "/merchant"
-        : pathname === l.href || pathname.startsWith(l.href + "/")
-    )?.label ?? "Menu";
+  const owner = useRole() === "owner";
+  const allowed = links.filter((l) => l.staff || owner);
+  const rest = allowed.filter((l) => !l.daily);
+  // A menu holding one page is only an extra tap.
+  const visible = rest.length > 1 ? allowed.filter((l) => l.daily) : allowed;
 
   return (
     <div className="relative z-20 mx-auto w-full max-w-5xl px-4 sm:px-5">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <details className="md:hidden">
-          <summary className="nx-tap list-none inline-flex cursor-pointer items-center gap-2 rounded-md border border-[var(--nx-line)] bg-white/70 px-3 text-sm font-medium text-[var(--nx-ink)] [&::-webkit-details-marker]:hidden">
-            <span className="text-[var(--nx-muted)]">Nav</span>
-            <span>{activeLabel}</span>
-            <span aria-hidden className="text-[var(--nx-muted)]">
-              ▾
-            </span>
-          </summary>
-          <nav
-            id="merchant-mobile-nav"
-            data-merchant-nav
-            className="mt-2 grid grid-cols-2 gap-1 rounded-lg border border-[var(--nx-line)] bg-white/90 p-2 backdrop-blur-sm"
-          >
-            <NavLinks pathname={pathname} className="contents" />
-          </nav>
-        </details>
-        <div className="ml-auto">
-          <ShopSwitcher />
-        </div>
+      <div className="mb-2 flex items-center justify-end gap-3">
+        <ShopSwitcher />
+        <button
+          type="button"
+          className="nx-tap rounded-md px-2 text-sm text-[var(--nx-muted)] underline"
+          onClick={() => api.logout().finally(() => window.location.assign("/merchant"))}
+        >
+          Log out
+        </button>
       </div>
 
-      <nav data-merchant-nav className="hidden gap-1 overflow-x-auto pb-2 md:flex">
-        <NavLinks pathname={pathname} className="flex gap-1" />
+      <nav data-merchant-nav aria-label="Merchant" className="grid grid-cols-3 gap-1 pb-2 md:flex">
+        {visible.map((l) => (
+          <Entry key={l.href} link={l} pathname={pathname} />
+        ))}
+        {rest.length > 1 && <More items={rest} pathname={pathname} />}
       </nav>
     </div>
   );

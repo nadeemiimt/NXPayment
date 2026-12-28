@@ -31,7 +31,7 @@ describe("loyalty next-best offer", () => {
     });
     assert.equal(o.kind, "discount_paise");
     assert.ok(o.discountPaise >= 2000);
-    assert.ok(o.reason.includes("gap"));
+    assert.ok(o.reason.includes("30 days ago"));
   });
 
   it("offers stamp-close points bonus", () => {
@@ -58,7 +58,6 @@ describe("loyalty next-best offer", () => {
       stamp: { visits: 2, required: 10, rewardReady: false },
     });
     assert.equal(o.customerId, "lc_1");
-    assert.equal(o.source, "heuristic");
     assert.ok(o.kind === "discount_paise" || o.kind === "points_bonus");
   });
 });

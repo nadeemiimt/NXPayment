@@ -49,15 +49,20 @@ export function buildUpiUri(opts: {
   tr?: string;
   cu?: string;
 }): string {
-  const params = new URLSearchParams({
-    pa: opts.pa,
-    pn: opts.pn,
-    am: opts.amRupees,
-    cu: opts.cu ?? "INR",
-  });
-  if (opts.tn) params.set("tn", opts.tn);
-  if (opts.tr) params.set("tr", opts.tr);
-  return `upi://pay?${params.toString()}`;
+  const params: Array<[string, string | undefined]> = [
+    ["pa", opts.pa],
+    ["pn", opts.pn],
+    ["am", opts.amRupees],
+    ["cu", opts.cu ?? "INR"],
+    ["tn", opts.tn?.slice(0, 80)],
+    ["tr", opts.tr],
+  ];
+  // URLSearchParams writes a space as "+", which is only a space in web forms, not in a UPI link.
+  const query = params
+    .filter(([, v]) => v)
+    .map(([k, v]) => `${k}=${encodeURIComponent(v!).replace(/%40/g, "@")}`)
+    .join("&");
+  return `upi://pay?${query}`;
 }
 
 export interface PaymentDto {
@@ -77,6 +82,8 @@ export interface PaymentDto {
   confirmedAt: string | null;
   /** Payment provider / rail id (default upi_direct). */
   providerId?: string;
+  /** Loyalty points discount already taken off amountPaise. */
+  discountPaise?: number;
 }
 
 export interface TallyReport {
@@ -99,14 +106,4 @@ export interface MerchantConfigDto {
   logoUrl: string | null;
   webhookUrl: string | null;
   paymentTtlMs: number;
-}
-
-/** Extension point — GST export (not implemented in MVP). */
-export interface GstExportAdapter {
-  exportPeriod(from: string, to: string): Promise<{ stub: true; message: string }>;
-}
-
-/** Extension point — bank reconciliation import (not implemented in MVP). */
-export interface ReconciliationAdapter {
-  importStatement(raw: unknown): Promise<{ stub: true; message: string }>;
 }

@@ -1,18 +1,14 @@
-import { nanoid } from "nanoid";
+import { randomInt } from "node:crypto";
+import type { PaymentDto } from "@nxpayment/shared";
 import { getDb } from "../db/schema.js";
 import { getMerchantConfig } from "./merchant.js";
 import { getPayment, listPendingConfirms } from "./payments.js";
 import { getActiveShop, getShop } from "./shops.js";
 
-export interface DisplayPaymentView {
-  id: string;
-  amountPaise: number;
-  status: string;
-  upiUri: string;
-  receivingName: string;
-  expiresAt: string;
-  updatedAt: string;
-}
+export type DisplayPaymentView = Pick<
+  PaymentDto,
+  "id" | "amountPaise" | "status" | "upiUri" | "receivingName" | "expiresAt" | "updatedAt"
+>;
 
 export interface DisplaySessionDto {
   code: string;
@@ -42,52 +38,32 @@ interface SessionRow {
   updated_at: string;
 }
 
-function toSession(row: SessionRow): DisplaySessionDto {
-  return {
-    code: row.code,
-    shopId: row.shop_id,
-    label: row.label,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-    urlPath: `/display/${row.code}`,
-  };
-}
+const toSession = (r: SessionRow): DisplaySessionDto => ({
+  code: r.code,
+  shopId: r.shop_id,
+  label: r.label,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+  urlPath: `/display/${r.code}`,
+});
 
-function makeCode(): string {
-  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  let out = "";
-  const raw = nanoid(6);
-  for (let i = 0; i < 6; i++) {
-    out += alphabet[raw.charCodeAt(i) % alphabet.length];
-  }
-  return out;
-}
+const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const makeCode = () => Array.from({ length: 8 }, () => ALPHABET[randomInt(ALPHABET.length)]).join("");
 
-function toView(p: {
-  id: string;
-  amountPaise: number;
-  status: string;
-  upiUri: string;
-  receivingName: string;
-  expiresAt: string;
-  updatedAt: string;
-}): DisplayPaymentView {
-  return {
-    id: p.id,
-    amountPaise: p.amountPaise,
-    status: p.status,
-    upiUri: p.upiUri,
-    receivingName: p.receivingName,
-    expiresAt: p.expiresAt,
-    updatedAt: p.updatedAt,
-  };
-}
+const toView = (p: PaymentDto): DisplayPaymentView => ({
+  id: p.id,
+  amountPaise: p.amountPaise,
+  status: p.status,
+  upiUri: p.upiUri,
+  receivingName: p.receivingName,
+  expiresAt: p.expiresAt,
+  updatedAt: p.updatedAt,
+});
 
 export function listDisplaySessions(): DisplaySessionDto[] {
-  const rows = getDb()
-    .prepare(`SELECT * FROM display_sessions ORDER BY created_at DESC`)
-    .all() as SessionRow[];
-  return rows.map(toSession);
+  return (
+    getDb().prepare(`SELECT * FROM display_sessions ORDER BY created_at DESC`).all() as SessionRow[]
+  ).map(toSession);
 }
 
 export function getDisplaySession(code: string): DisplaySessionDto | null {
@@ -103,11 +79,7 @@ export function createDisplaySession(input?: {
 }): DisplaySessionDto {
   const shopId = input?.shopId ?? getActiveShop()?.id ?? null;
   if (shopId && !getShop(shopId)) throw new Error("Shop not found");
-  let code = makeCode();
-  for (let i = 0; i < 5; i++) {
-    if (!getDisplaySession(code)) break;
-    code = makeCode();
-  }
+  const code = makeCode();
   const now = new Date().toISOString();
   getDb()
     .prepare(
@@ -118,68 +90,51 @@ export function createDisplaySession(input?: {
   return getDisplaySession(code)!;
 }
 
+export function deleteDisplaySession(code: string): boolean {
+  return getDb().prepare("DELETE FROM display_sessions WHERE code = ?").run(code).changes > 0;
+}
+
 export function getDisplayState(code: string): DisplayStateDto | null {
   const session = getDisplaySession(code);
   if (!session) return null;
   const merchant = getMerchantConfig();
   const shop = session.shopId ? getShop(session.shopId) : getActiveShop();
-
-  const pending = listPendingConfirms();
-  const open =
-    (session.shopId
-      ? pending.find((p) => {
-          const row = getDb()
-            .prepare(`SELECT shop_id FROM payments WHERE id = ?`)
-            .get(p.id) as { shop_id: string | null } | undefined;
-          return row?.shop_id === session.shopId || row?.shop_id == null;
-        })
-      : pending[0]) ?? null;
-
-  if (open) {
-    return {
-      code: session.code,
-      merchantName: merchant.displayName,
-      brandName: merchant.brandName,
-      shopName: shop?.name ?? null,
-      status: "waiting",
-      amountPaise: open.amountPaise,
-      payment: toView(open),
-      updatedAt: new Date().toISOString(),
-    };
-  }
-
-  const recentRow = session.shopId
-    ? (getDb()
-        .prepare(
-          `SELECT id FROM payments
-           WHERE status IN ('SUCCESS','FAILED','EXPIRED') AND (shop_id = ? OR shop_id IS NULL)
-           ORDER BY updated_at DESC LIMIT 1`
-        )
-        .get(session.shopId) as { id: string } | undefined)
-    : (getDb()
-        .prepare(
-          `SELECT id FROM payments WHERE status IN ('SUCCESS','FAILED','EXPIRED')
-           ORDER BY updated_at DESC LIMIT 1`
-        )
-        .get() as { id: string } | undefined);
-
-  const recent = recentRow ? getPayment(recentRow.id) : null;
-  const fresh =
-    recent && Date.now() - new Date(recent.updatedAt).getTime() < 60_000 ? recent : null;
-
-  let status: DisplayStateDto["status"] = "idle";
-  if (fresh?.status === "SUCCESS") status = "paid";
-  else if (fresh?.status === "EXPIRED") status = "expired";
-  else if (fresh?.status === "FAILED") status = "failed";
-
-  return {
+  const base = {
     code: session.code,
     merchantName: merchant.displayName,
     brandName: merchant.brandName,
     shopName: shop?.name ?? null,
-    status,
-    amountPaise: fresh?.amountPaise ?? null,
-    payment: fresh ? toView(fresh) : null,
     updatedAt: new Date().toISOString(),
+  };
+
+  const open = listPendingConfirms(session.shopId)[0];
+  if (open) {
+    return { ...base, status: "waiting", amountPaise: open.amountPaise, payment: toView(open) };
+  }
+
+  const recentRow = getDb()
+    .prepare(
+      `SELECT id FROM payments
+       WHERE status IN ('SUCCESS','FAILED','EXPIRED') AND updated_at >= ?
+         AND (? IS NULL OR shop_id = ? OR shop_id IS NULL)
+       ORDER BY updated_at DESC LIMIT 1`
+    )
+    .get(new Date(Date.now() - 60_000).toISOString(), session.shopId, session.shopId) as
+    | { id: string }
+    | undefined;
+  const recent = recentRow ? getPayment(recentRow.id) : null;
+  const status =
+    recent?.status === "SUCCESS"
+      ? "paid"
+      : recent?.status === "EXPIRED"
+        ? "expired"
+        : recent?.status === "FAILED"
+          ? "failed"
+          : "idle";
+  return {
+    ...base,
+    status,
+    amountPaise: recent?.amountPaise ?? null,
+    payment: recent ? toView(recent) : null,
   };
 }

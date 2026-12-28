@@ -6,7 +6,7 @@ export function agentOpenApiDocument() {
       title: "NXPayment Agent Commerce API",
       version: "1.0.0",
       description:
-        "Agent-friendly catalog, quote, and UPI payment APIs. Funds settle direct to the merchant VPA. Auth: Bearer agent API key.",
+        "Agent-friendly catalog, quote, and UPI payment APIs. Funds settle direct to the merchant VPA. Only the merchant can confirm a payment; poll its status. Auth: Bearer agent API key.",
     },
     servers: [{ url: "/" }],
     components: {
@@ -57,16 +57,6 @@ export function agentOpenApiDocument() {
             { name: "id", in: "path", required: true, schema: { type: "string" } },
           ],
           responses: { "200": { description: "Payment status" } },
-        },
-      },
-      "/api/agent/v1/payments/{id}/confirm": {
-        post: {
-          operationId: "confirm_credit",
-          summary: "Optional merchant-style confirm (agent-triggered)",
-          parameters: [
-            { name: "id", in: "path", required: true, schema: { type: "string" } },
-          ],
-          responses: { "200": { description: "Confirmed payment" } },
         },
       },
     },

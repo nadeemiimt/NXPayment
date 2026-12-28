@@ -14,13 +14,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { api, type MerchantConfig, type Payment } from "@/lib/api";
-import { formatInr } from "@/lib/utils";
+import { api, type CheckoutConfig, type Payment } from "@/lib/api";
+import { formatInr, newKey, parseRupees } from "@/lib/utils";
 
 export default function CheckoutStartPage() {
   const router = useRouter();
-  const [config, setConfig] = useState<MerchantConfig | null>(null);
-  const [rupees, setRupees] = useState("100");
+  const [config, setConfig] = useState<CheckoutConfig | null>(null);
+  const [rupees, setRupees] = useState("");
   const [orderId, setOrderId] = useState("");
   const [note, setNote] = useState("");
   const [loading, setLoading] = useState(false);
@@ -29,14 +29,14 @@ export default function CheckoutStartPage() {
   const [existing, setExisting] = useState<Payment[]>([]);
 
   useEffect(() => {
-    api.getConfig().then((r) => setConfig(r.config)).catch(() => setConfig(null));
+    api.checkoutConfig().then(setConfig).catch((e) => setError(e.message));
   }, []);
 
   async function create(confirmDuplicate = false) {
     setLoading(true);
     setError(null);
-    const amountPaise = Math.round(Number(rupees) * 100);
-    if (!Number.isFinite(amountPaise) || amountPaise <= 0) {
+    const amountPaise = parseRupees(rupees);
+    if (amountPaise === null) {
       setError("Enter a valid amount in rupees");
       setLoading(false);
       return;
@@ -47,9 +47,7 @@ export default function CheckoutStartPage() {
         merchantOrderId: orderId || undefined,
         note: note || undefined,
         confirmDuplicate,
-        idempotencyKey: confirmDuplicate
-          ? undefined
-          : `web-${amountPaise}-${Date.now()}`,
+        idempotencyKey: newKey("web"),
       });
       setDupOpen(false);
       router.push(`/checkout/${payment.id}`);
@@ -58,7 +56,7 @@ export default function CheckoutStartPage() {
         status?: number;
         body?: { existing?: Payment[]; message?: string; requireConfirmDuplicate?: boolean };
       };
-      if (e.status === 409) {
+      if (e.status === 409 && e.body?.requireConfirmDuplicate) {
         setExisting(e.body?.existing ?? []);
         setDupOpen(true);
       } else {
@@ -82,14 +80,14 @@ export default function CheckoutStartPage() {
                 NXPayment · SimpleCheckout
               </p>
               <h1 className="font-display mt-1 text-3xl font-semibold leading-tight text-[var(--nx-ink)] sm:text-4xl">
-                Pay {config?.displayName ?? "merchant"}
+                Pay {config?.shopName ?? "merchant"}
               </h1>
             </div>
           </div>
           <p className="nx-rise text-[var(--nx-muted)]" style={{ animationDelay: "60ms" }}>
             Funds go directly to{" "}
             <span className="break-all font-medium text-[var(--nx-ink)]">
-              {config?.primaryVpa ?? "merchant VPA"}
+              {config?.receivingVpa ?? "the shop's UPI ID"}
             </span>
             . NXPayment never holds the money.
           </p>
@@ -125,8 +123,11 @@ export default function CheckoutStartPage() {
                 placeholder="Table 4"
               />
             </label>
+            {config && !config.ready && (
+              <p className="text-sm text-[#9B2C2C]">This shop is not ready to take payments yet.</p>
+            )}
             {error && <p className="text-sm text-[#9B2C2C]">{error}</p>}
-            <Button className="w-full" size="lg" disabled={loading} onClick={() => create(false)}>
+            <Button className="w-full" size="lg" disabled={loading || config?.ready === false} onClick={() => create(false)}>
               {loading ? "Creating…" : "Continue to UPI"}
             </Button>
           </div>
@@ -138,7 +139,7 @@ export default function CheckoutStartPage() {
           <DialogHeader>
             <DialogTitle>Same amount already in progress</DialogTitle>
             <DialogDescription>
-              Another payment for {formatInr(Math.round(Number(rupees) * 100) || 0)} is waiting
+              Another payment for {formatInr(parseRupees(rupees) ?? 0)} is waiting
               for merchant confirmation. Start another only if this is intentional.
             </DialogDescription>
           </DialogHeader>

@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
   createInventoryItem,
@@ -7,8 +7,10 @@ import {
   listInventory,
   previewPricing,
   updateInventoryItem,
+  type InventoryItemDto,
 } from "../services/inventory.js";
-import { MarginGuardError, previewSaleMargin, quickSale } from "../services/sales.js";
+import { SameAmountInProgressError } from "../services/payments.js";
+import { MarginGuardError, quickSale } from "../services/sales.js";
 import {
   createLocation,
   createShop,
@@ -22,7 +24,6 @@ import {
   updateLocation,
   updateShop,
 } from "../services/shops.js";
-import { getStaffSettings, setStaffRole } from "../services/staff.js";
 
 const businessTypes = [
   "retail",
@@ -53,15 +54,18 @@ const inventorySchema = z.object({
   shopId: z.string().min(1).optional(),
   name: z.string().min(1).max(256),
   sku: z.string().max(64).nullable().optional(),
-  qty: z.number().optional(),
-  qtyDisplay: z.number().optional(),
+  qty: z.number().nonnegative().optional(),
+  qtyDisplay: z.number().nonnegative().optional(),
   unitPricePaise: z.number().int().nonnegative(),
   bulkQty: z.number().positive(),
   bulkCostPaise: z.number().int().nonnegative(),
   locationId: z.string().nullable().optional(),
   packSize: z.string().max(64).nullable().optional(),
   batchNo: z.string().max(64).nullable().optional(),
-  expiryDate: z.string().max(32).nullable().optional(),
+  expiryDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .nullable().optional(),
   saleMode: z.enum(["unit", "weight"]).optional(),
   weightUnit: z.enum(["kg", "g", "L", "ml"]).nullable().optional(),
 });
@@ -83,16 +87,22 @@ function resolveShopId(explicit?: string | null): string {
   return active.id;
 }
 
+const STAFF = { config: { access: "staff" as const } };
+
+const isOwner = (req: FastifyRequest) => req.session?.role === "owner";
+
+/** Cashiers see price and stock, not what the shop paid. */
+function forRole(req: FastifyRequest, item: InventoryItemDto): InventoryItemDto {
+  if (isOwner(req)) return item;
+  return { ...item, bulkQty: null, bulkCostPaise: null, pricing: null, projectedProfit: null };
+}
+
 export async function shopRoutes(app: FastifyInstance) {
-  app.get("/api/merchant/shops", async () => {
+  app.get("/api/merchant/shops", STAFF, async () => {
     return { shops: listShops(), activeShopId: getActiveShop()?.id ?? null };
   });
 
   app.post("/api/merchant/shops", async (req, reply) => {
-    const staff = getStaffSettings();
-    if (!staff.canManageShops) {
-      return reply.code(403).send({ error: "forbidden", message: "Cashier cannot manage shops" });
-    }
     const parsed = shopSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: "invalid_body", details: parsed.error.flatten() });
@@ -102,9 +112,6 @@ export async function shopRoutes(app: FastifyInstance) {
   });
 
   app.put("/api/merchant/shops/:id", async (req, reply) => {
-    if (!getStaffSettings().canManageShops) {
-      return reply.code(403).send({ error: "forbidden", message: "Cashier cannot manage shops" });
-    }
     const { id } = req.params as { id: string };
     const parsed = shopSchema.partial().safeParse(req.body);
     if (!parsed.success) {
@@ -129,9 +136,6 @@ export async function shopRoutes(app: FastifyInstance) {
   });
 
   app.delete("/api/merchant/shops/:id", async (req, reply) => {
-    if (!getStaffSettings().canManageShops) {
-      return reply.code(403).send({ error: "forbidden", message: "Cashier cannot manage shops" });
-    }
     const { id } = req.params as { id: string };
     try {
       deleteShop(id);
@@ -141,20 +145,7 @@ export async function shopRoutes(app: FastifyInstance) {
     }
   });
 
-  app.get("/api/merchant/staff", async () => {
-    return { staff: getStaffSettings() };
-  });
-
-  app.put("/api/merchant/staff", async (req, reply) => {
-    const parsed = z.object({ role: z.enum(["owner", "cashier"]) }).safeParse(req.body);
-    if (!parsed.success) {
-      return reply.code(400).send({ error: "invalid_body", details: parsed.error.flatten() });
-    }
-    // Only owner can switch role away from cashier... allow either for local stub demo
-    return { staff: setStaffRole(parsed.data.role) };
-  });
-
-  app.get("/api/merchant/locations", async (req, reply) => {
+  app.get("/api/merchant/locations", STAFF, async (req, reply) => {
     const q = req.query as { shopId?: string };
     try {
       const shopId = resolveShopId(q.shopId);
@@ -201,7 +192,7 @@ export async function shopRoutes(app: FastifyInstance) {
     }
   });
 
-  app.get("/api/merchant/inventory", async (req, reply) => {
+  app.get("/api/merchant/inventory", STAFF, async (req, reply) => {
     const q = req.query as {
       shopId?: string;
       page?: string;
@@ -215,7 +206,7 @@ export async function shopRoutes(app: FastifyInstance) {
         pageSize: q.pageSize ? Number(q.pageSize) : 25,
         q: q.q,
       });
-      return { ...page, items: page.items };
+      return { ...page, items: page.items.map((i) => forRole(req, i)) };
     } catch (err) {
       return reply.code(400).send({ error: "bad_shop", message: (err as Error).message });
     }
@@ -235,13 +226,13 @@ export async function shopRoutes(app: FastifyInstance) {
     }
   });
 
-  app.get("/api/merchant/inventory/:id", async (req, reply) => {
+  app.get("/api/merchant/inventory/:id", STAFF, async (req, reply) => {
     const { id } = req.params as { id: string };
     const q = req.query as { sellQty?: string };
     const sellQty = q.sellQty ? Number(q.sellQty) : undefined;
     const item = getInventoryItem(id, sellQty);
     if (!item) return reply.code(404).send({ error: "not_found" });
-    return { item };
+    return { item: forRole(req, item) };
   });
 
   app.put("/api/merchant/inventory/:id", async (req, reply) => {
@@ -290,38 +281,7 @@ export async function shopRoutes(app: FastifyInstance) {
     }
   });
 
-  app.post("/api/merchant/inventory/:id/preview-margin", async (req, reply) => {
-    const { id } = req.params as { id: string };
-    const parsed = z
-      .object({
-        qty: z.number().positive().optional(),
-        weightDisplay: z.number().positive().optional(),
-        shopId: z.string().optional(),
-      })
-      .safeParse(req.body ?? {});
-    if (!parsed.success) {
-      return reply.code(400).send({ error: "invalid_body", details: parsed.error.flatten() });
-    }
-    try {
-      return {
-        margin: previewSaleMargin({
-          inventoryItemId: id,
-          qty: parsed.data.qty,
-          weightDisplay: parsed.data.weightDisplay,
-          shopId: parsed.data.shopId,
-        }),
-      };
-    } catch (err) {
-      return reply
-        .code(400)
-        .send({ error: "preview_failed", message: (err as Error).message });
-    }
-  });
-
-  app.post("/api/merchant/inventory/:id/quick-sale", async (req, reply) => {
-    if (!getStaffSettings().canSellAndConfirm) {
-      return reply.code(403).send({ error: "forbidden" });
-    }
+  app.post("/api/merchant/inventory/:id/quick-sale", STAFF, async (req, reply) => {
     const { id } = req.params as { id: string };
     const parsed = z
       .object({
@@ -332,40 +292,37 @@ export async function shopRoutes(app: FastifyInstance) {
         customerId: z.string().optional(),
         pointsToRedeem: z.number().int().nonnegative().optional(),
         acceptMarginWarning: z.boolean().optional(),
+        idempotencyKey: z.string().min(8).max(128).optional(),
       })
       .safeParse(req.body ?? {});
     if (!parsed.success) {
       return reply.code(400).send({ error: "invalid_body", details: parsed.error.flatten() });
     }
     try {
-      const result = await quickSale({
-        inventoryItemId: id,
-        qty: parsed.data.qty,
-        weightDisplay: parsed.data.weightDisplay,
-        confirmDuplicate: parsed.data.confirmDuplicate,
-        note: parsed.data.note,
-        acceptMarginWarning: parsed.data.acceptMarginWarning,
+      const { margin, item, ...sale } = await quickSale({ inventoryItemId: id, ...parsed.data });
+      return reply.code(201).send({
+        ...sale,
+        item: item && forRole(req, item),
+        margin: isOwner(req) ? margin : null,
       });
-
-      let loyalty = null;
-      if (parsed.data.customerId) {
-        const { recordPurchase } = await import("../services/loyalty.js");
-        loyalty = recordPurchase({
-          customerId: parsed.data.customerId,
-          amountPaise: result.payment.amountPaise,
-          paymentId: result.payment.id,
-          pointsToRedeem: parsed.data.pointsToRedeem,
-        });
-      }
-
-      return reply.code(201).send({ ...result, loyalty });
     } catch (err) {
       if (err instanceof MarginGuardError) {
-        const code = err.margin.action === "block" ? 400 : 409;
-        return reply.code(code).send({
+        const block = err.margin.action === "block";
+        return reply.code(block ? 400 : 409).send({
           error: "margin_guard",
-          message: err.margin.message,
-          margin: err.margin,
+          message: isOwner(req)
+            ? err.margin.message
+            : block
+              ? "The price is too low to sell. Ask the owner."
+              : "The profit on this sale is below the shop's minimum.",
+          margin: isOwner(req) ? err.margin : { action: err.margin.action },
+        });
+      }
+      if (err instanceof SameAmountInProgressError) {
+        return reply.code(409).send({
+          error: "same_amount_in_progress",
+          message: "Another payment of this amount is still open.",
+          existing: err.existing,
         });
       }
       return reply

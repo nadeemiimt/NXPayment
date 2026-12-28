@@ -1,16 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, type ReceiptSettings } from "@/lib/api";
+import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 export default function ReceiptSettingsPage() {
-  const [settings, setSettings] = useState<ReceiptSettings | null>(null);
   const [paperWidthMm, setPaperWidthMm] = useState<58 | 80>(58);
   const [headerText, setHeaderText] = useState("");
   const [footerText, setFooterText] = useState("");
   const [thankYouText, setThankYouText] = useState("");
+  const [loaded, setLoaded] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -18,11 +18,11 @@ export default function ReceiptSettingsPage() {
     api
       .getReceiptSettings()
       .then((r) => {
-        setSettings(r.receipt);
         setPaperWidthMm(r.receipt.paperWidthMm);
         setHeaderText(r.receipt.headerText ?? "");
         setFooterText(r.receipt.footerText ?? "");
         setThankYouText(r.receipt.thankYouText ?? "");
+        setLoaded(true);
       })
       .catch((e) => setError(e.message));
   }, []);
@@ -31,8 +31,7 @@ export default function ReceiptSettingsPage() {
     <div>
       <h1 className="font-display text-3xl font-semibold">Receipts</h1>
       <p className="mt-2 max-w-2xl text-[var(--nx-muted)]">
-        Thermal 58mm / 80mm settings for browser Print and ESC/POS download. After Confirm, open the
-        receipt page and print to your USB/network driver.
+        What a printed receipt says. Print from the receipt page that opens after you confirm a payment.
       </p>
       {error && <p className="mt-3 text-sm text-[#9B2C2C]">{error}</p>}
       {msg && <p className="mt-3 text-sm text-[var(--nx-accent)]">{msg}</p>}
@@ -42,14 +41,14 @@ export default function ReceiptSettingsPage() {
         onSubmit={async (e) => {
           e.preventDefault();
           setError(null);
+          setMsg(null);
           try {
-            const r = await api.updateReceiptSettings({
+            await api.updateReceiptSettings({
               paperWidthMm,
               headerText: headerText.trim() || null,
               footerText: footerText.trim() || null,
               thankYouText: thankYouText.trim() || null,
             });
-            setSettings(r.receipt);
             setMsg("Receipt settings saved.");
           } catch (err) {
             setError(err instanceof Error ? err.message : "Save failed");
@@ -60,6 +59,7 @@ export default function ReceiptSettingsPage() {
           <span className="text-[var(--nx-muted)]">Paper width</span>
           <select
             className="mt-1 flex h-11 w-full rounded-md border border-[var(--nx-line)] bg-white/80 px-3"
+            disabled={!loaded}
             value={paperWidthMm}
             onChange={(e) => setPaperWidthMm(Number(e.target.value) as 58 | 80)}
           >
@@ -71,6 +71,7 @@ export default function ReceiptSettingsPage() {
           <span className="text-[var(--nx-muted)]">Header</span>
           <Input
             className="mt-1"
+            disabled={!loaded}
             value={headerText}
             onChange={(e) => setHeaderText(e.target.value)}
             placeholder="Optional header"
@@ -80,6 +81,7 @@ export default function ReceiptSettingsPage() {
           <span className="text-[var(--nx-muted)]">Footer</span>
           <Input
             className="mt-1"
+            disabled={!loaded}
             value={footerText}
             onChange={(e) => setFooterText(e.target.value)}
             placeholder="GSTIN / address"
@@ -89,17 +91,14 @@ export default function ReceiptSettingsPage() {
           <span className="text-[var(--nx-muted)]">Thank-you line</span>
           <Input
             className="mt-1"
+            disabled={!loaded}
             value={thankYouText}
             onChange={(e) => setThankYouText(e.target.value)}
             placeholder="Thank you! Visit again."
           />
         </label>
-        <Button type="submit">Save</Button>
+        <Button type="submit" disabled={!loaded}>Save</Button>
       </form>
-
-      {settings?.printBridge && (
-        <p className="mt-6 max-w-xl text-sm text-[var(--nx-muted)]">{settings.printBridge.note}</p>
-      )}
     </div>
   );
 }

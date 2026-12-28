@@ -1,11 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, type PendingAssistRow } from "@/lib/api";
-import { formatInr } from "@/lib/utils";
+import { usePoll } from "@/lib/use-poll";
+import { formatDateTime, formatInr, parseRupees } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+
+const REASONS: Record<string, string> = {
+  exact_amount: "same amount",
+  within_5m: "arrived within 5 minutes",
+  within_30m: "arrived within 30 minutes",
+  outside_window: "arrived much later",
+  utr_present: "has a UTR",
+};
 
 function confidenceTone(c: string): string {
   if (c === "high") return "text-[#1B7A3D]";
@@ -16,7 +25,8 @@ function confidenceTone(c: string): string {
 export default function PendingPage() {
   const router = useRouter();
   const [rows, setRows] = useState<PendingAssistRow[]>([]);
-  const [note, setNote] = useState("");
+  const [loaded, setLoaded] = useState(false);
+  const [offline, setOffline] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [creditInr, setCreditInr] = useState("");
@@ -25,14 +35,17 @@ export default function PendingPage() {
   const refresh = useCallback(async () => {
     const r = await api.pendingAssist();
     setRows(r.payments);
-    setNote(r.note);
+    setLoaded(true);
   }, []);
 
-  useEffect(() => {
-    refresh().catch((e) => setError(e.message));
-    const t = setInterval(() => refresh().catch(() => {}), 2000);
-    return () => clearInterval(t);
-  }, [refresh]);
+  usePoll(async () => {
+    try {
+      await refresh();
+      setOffline(null);
+    } catch (e) {
+      setOffline((e as Error).message);
+    }
+  }, 2000);
 
   async function act(row: PendingAssistRow, kind: "confirm" | "reject") {
     setBusyId(row.payment.id);
@@ -58,10 +71,10 @@ export default function PendingPage() {
     <div>
       <h1 className="font-display text-3xl font-semibold">Pending confirms</h1>
       <p className="mt-2 text-[var(--nx-muted)]">
-        Smart assist scores observed credits vs open payments (amount, time, UTR). Confirm only
-        when you see the bank credit — settlement stays on your VPA.
+        Confirm only when your bank or UPI app shows the money. Type in a credit you received and
+        NXPayment finds the matching payment.
       </p>
-      {note && <p className="mt-2 text-xs text-[var(--nx-muted)]">{note}</p>}
+      {offline && <p className="mt-3 text-sm text-[#9B2C2C]">{offline}</p>}
       {error && <p className="mt-3 text-sm text-[#9B2C2C]">{error}</p>}
 
       <form
@@ -69,8 +82,8 @@ export default function PendingPage() {
         onSubmit={async (e) => {
           e.preventDefault();
           setError(null);
-          const amountPaise = Math.round(Number(creditInr) * 100);
-          if (!Number.isFinite(amountPaise) || amountPaise <= 0) {
+          const amountPaise = parseRupees(creditInr);
+          if (amountPaise === null) {
             setError("Enter a valid credit amount");
             return;
           }
@@ -91,13 +104,13 @@ export default function PendingPage() {
         <Input
           type="number"
           step="0.01"
-          placeholder="Observed credit ₹"
+          placeholder="Amount received ₹"
           value={creditInr}
           onChange={(e) => setCreditInr(e.target.value)}
           required
         />
         <Input
-          placeholder="UTR (optional)"
+          placeholder="UTR / reference (optional)"
           value={utr}
           onChange={(e) => setUtr(e.target.value)}
         />
@@ -107,9 +120,9 @@ export default function PendingPage() {
       </form>
 
       <div className="mt-8 space-y-4">
-        {rows.length === 0 && (
+        {loaded && rows.length === 0 && (
           <p className="rounded-xl border border-dashed border-[var(--nx-line)] px-4 py-10 text-center text-[var(--nx-muted)]">
-            No payments waiting. Open checkout to create a test payment.
+            No payments waiting.
           </p>
         )}
         {rows.map(({ payment: p, assist }) => (
@@ -126,21 +139,21 @@ export default function PendingPage() {
                   {formatInr(p.amountPaise)}
                 </p>
                 <p className="mt-2 text-sm text-[var(--nx-muted)]">
-                  {p.note || p.merchantOrderId || p.id} · {p.status} · expires{" "}
-                  {new Date(p.expiresAt).toLocaleTimeString()}
+                  {p.note || p.merchantOrderId || p.id} · open until {formatDateTime(p.expiresAt)}
                 </p>
                 <p className={`mt-2 text-sm font-medium ${confidenceTone(assist.confidence)}`}>
-                  Match {assist.confidence} · score {assist.score}
-                  {assist.recommendConfirm ? " · suggest confirm" : ""}
+                  {assist.creditId
+                    ? `Match ${assist.confidence}${assist.recommendConfirm ? " · suggest confirm" : ""}`
+                    : "No matching credit logged"}
                 </p>
                 {assist.sameAmountCollision && (
                   <p className="mt-1 text-sm text-[#9B2C2C]">
-                    Same-amount collision — {assist.sameAmountCount} open payments at this ₹.
-                    Verify carefully before confirm.
+                    {assist.sameAmountCount} open payments have this amount. Check the customer or the UTR
+                    before you confirm.
                   </p>
                 )}
                 <p className="mt-1 text-xs text-[var(--nx-muted)]">
-                  {assist.reasons.join(" · ")}
+                  {assist.reasons.flatMap((r) => REASONS[r] ?? []).join(" · ")}
                 </p>
               </div>
               <div className="flex gap-2">

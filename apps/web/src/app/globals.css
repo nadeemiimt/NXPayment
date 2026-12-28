@@ -55,7 +55,8 @@ body {
   animation: nx-pulse 1.4s ease-in-out infinite;
 }
 
-/* Atmospheric mesh for checkout + merchant shells */
+/* Atmospheric mesh for checkout + merchant shells. It moves once and then rests: these pages stay
+   open all day, and a mesh that never stops keeps the processor busy. */
 .nx-atmosphere {
   pointer-events: none;
   position: fixed;
@@ -71,7 +72,7 @@ body {
     radial-gradient(ellipse 50% 40% at 20% 30%, rgba(11, 110, 79, 0.22), transparent 60%),
     radial-gradient(ellipse 45% 35% at 80% 20%, rgba(26, 155, 111, 0.14), transparent 55%),
     radial-gradient(ellipse 40% 45% at 60% 80%, rgba(14, 26, 22, 0.08), transparent 50%);
-  animation: nx-mesh-shift 18s ease-in-out infinite alternate;
+  animation: nx-mesh-shift 18s ease-in-out both;
 }
 
 .nx-atmosphere__orb {
@@ -87,7 +88,7 @@ body {
   top: -8%;
   left: -6%;
   background: radial-gradient(circle, rgba(11, 110, 79, 0.42), transparent 70%);
-  animation: nx-orb-drift 22s ease-in-out infinite alternate;
+  animation: nx-orb-drift 18s ease-in-out both;
 }
 
 .nx-atmosphere__orb--b {
@@ -96,7 +97,7 @@ body {
   bottom: 5%;
   right: -8%;
   background: radial-gradient(circle, rgba(26, 155, 111, 0.28), transparent 70%);
-  animation: nx-orb-drift 26s ease-in-out infinite alternate-reverse;
+  animation: nx-orb-drift 18s ease-in-out reverse both;
 }
 
 .nx-atmosphere__sweep {
@@ -109,7 +110,7 @@ body {
     transparent 62%
   );
   background-size: 220% 100%;
-  animation: nx-light-sweep 14s ease-in-out infinite;
+  animation: nx-light-sweep 14s ease-in-out both;
   mix-blend-mode: soft-light;
 }
 
@@ -165,7 +166,7 @@ body {
   height: 50vw;
   background: radial-gradient(circle, rgba(196, 240, 106, 0.08), transparent 70%);
   filter: blur(40px);
-  animation: kiosk-drift 12s ease-in-out infinite alternate;
+  animation: kiosk-drift 12s ease-in-out both;
 }
 .kiosk-grid {
   position: absolute;

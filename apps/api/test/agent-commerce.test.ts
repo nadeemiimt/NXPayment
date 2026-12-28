@@ -25,6 +25,7 @@ const dbPath = path.join(tmpRoot, "test.sqlite");
 
 describe("agent commerce", () => {
   let apiKey = "";
+  let keyId = "";
   let itemId = "";
 
   before(() => {
@@ -43,6 +44,7 @@ describe("agent commerce", () => {
     updateProviderSettings({ agentsEnabled: true, upiEnabled: true });
     const generated = generateAgentKey("test");
     apiKey = generated.apiKey;
+    keyId = generated.key.id;
   });
 
   after(() => {
@@ -82,6 +84,7 @@ describe("agent commerce", () => {
 
   it("create + status happy path returns UPI payload", async () => {
     const created = await agentCreatePayment({
+      agentKeyId: keyId,
       lines: [{ itemId, qty: 2 }],
       confirmDuplicate: true,
       idempotencyKey: `agent-test-${Date.now()}`,
@@ -93,8 +96,9 @@ describe("agent commerce", () => {
     assert.equal(created.provider, "upi_direct");
     assert.equal(created.payment.status, "ACTIVE");
 
-    const status = await agentGetPayment(created.payment.id);
+    const status = await agentGetPayment(created.payment.id, keyId);
     assert.ok(status);
+    assert.equal(await agentGetPayment(created.payment.id, "another-key"), null);
     assert.equal(status.payment.id, created.payment.id);
     assert.equal(status.provider, "upi_direct");
     assert.equal(status.payment.status, "ACTIVE");

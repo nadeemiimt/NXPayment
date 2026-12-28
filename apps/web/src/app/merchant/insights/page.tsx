@@ -23,19 +23,12 @@ export default function InsightsPage() {
     <div>
       <h1 className="font-display text-3xl font-semibold">Insights</h1>
       <p className="mt-2 max-w-2xl text-[var(--nx-muted)]">
-        Deterministic pattern engine for the active shop. Optional LLM only when a key is configured
-        — never faked as GenAI.
+        What your own sales and stock from the last 30 days show for the active shop.
       </p>
       {error && <p className="mt-3 text-sm text-[#9B2C2C]">{error}</p>}
 
       {insights && (
         <>
-          <p className="mt-4 text-sm text-[var(--nx-muted)]">{insights.note}</p>
-          <p className="text-xs text-[var(--nx-muted)]">
-            LLM key {insights.llmEnabled ? "present" : "absent"}
-            {insights.llmUsed ? " · used" : " · heuristics only"}
-          </p>
-
           <h2 className="font-display mt-10 text-2xl">Patterns</h2>
           <ul className="mt-4 space-y-4">
             {insights.patterns.map((p) => (
@@ -51,7 +44,7 @@ export default function InsightsPage() {
             ))}
           </ul>
 
-          <h2 className="font-display mt-10 text-2xl">Recommendations</h2>
+          <h2 className="font-display mt-10 text-2xl">Suggestions</h2>
           <div className="mt-4 grid gap-4 md:grid-cols-2">
             {insights.recommendations.map((r) => (
               <article
@@ -59,7 +52,7 @@ export default function InsightsPage() {
                 className="rounded-lg border border-[var(--nx-line)] bg-white/50 p-4"
               >
                 <p className="text-xs uppercase tracking-wider text-[var(--nx-muted)]">
-                  {r.kind === "focus" ? "Focus" : "Deprioritize"} · {r.source}
+                  {r.kind === "focus" ? "Do more" : "Do less"}
                 </p>
                 <h3 className="font-display mt-2 text-xl">{r.title}</h3>
                 <p className="mt-2 text-sm text-[var(--nx-muted)]">{r.reason}</p>

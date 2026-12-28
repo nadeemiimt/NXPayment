@@ -1,5 +1,5 @@
 import { getDb } from "../db/schema.js";
-import { config } from "../config.js";
+import { istDate, istHour, istWeekday } from "../lib/ist.js";
 import { daysUntilExpiry } from "../lib/margin.js";
 
 export interface InsightPattern {
@@ -14,7 +14,6 @@ export interface InsightRecommendation {
   kind: "focus" | "deprioritize";
   title: string;
   reason: string;
-  source: "heuristic" | "llm";
 }
 
 export interface InsightsDto {
@@ -23,9 +22,6 @@ export interface InsightsDto {
   shopId: string | null;
   patterns: InsightPattern[];
   recommendations: InsightRecommendation[];
-  llmEnabled: boolean;
-  llmUsed: boolean;
-  note: string;
 }
 
 interface PaymentLite {
@@ -39,12 +35,97 @@ function shopClause(shopId: string | null | undefined): { sql: string; params: s
   return { sql: "", params: [] };
 }
 
-function hourOf(iso: string): number {
-  return new Date(iso).getUTCHours();
-}
+/** With less than this, "your busiest hour" is only the hour someone tried the app. */
+const MIN_PAYMENTS = 20;
+const MIN_DAYS = 7;
 
-function dowOf(iso: string): number {
-  return new Date(iso).getUTCDay();
+const daysWithSales = (rows: PaymentLite[]) => new Set(rows.map((r) => istDate(new Date(r.created_at)))).size;
+const hourLabel = (h: number) => `${h % 12 || 12} ${h < 12 ? "am" : "pm"}`;
+
+function addPaymentPatterns(
+  rows: PaymentLite[],
+  patterns: InsightPattern[],
+  recommendations: InsightRecommendation[]
+) {
+  const total = rows.length;
+  const paid = rows.filter((r) => r.status === "SUCCESS");
+  const expired = rows.filter((r) => r.status === "EXPIRED").length;
+
+  const hours = new Map<number, number>();
+  for (const r of paid) hours.set(istHour(r.created_at), (hours.get(istHour(r.created_at)) ?? 0) + 1);
+  const byCount = [...hours.entries()].sort((a, b) => b[1] - a[1]);
+  const peak = byCount[0];
+  const slow = byCount[byCount.length - 1];
+  if (peak) {
+    patterns.push({
+      id: "peak_hour",
+      title: "Busiest hour",
+      detail: `Most sales start between ${hourLabel(peak[0])} and ${hourLabel((peak[0] + 1) % 24)}.`,
+      metric: `${peak[1]} sales`,
+    });
+    recommendations.push({
+      id: "focus_peak",
+      kind: "focus",
+      title: `Have help at the counter around ${hourLabel(peak[0])}`,
+      reason: `${peak[1]} of your ${paid.length} sales came in that hour.`,
+    });
+  }
+  if (peak && slow && slow[1] < peak[1]) {
+    patterns.push({
+      id: "slow_hour",
+      title: "Quietest hour with sales",
+      detail: `Few sales start around ${hourLabel(slow[0])}. A good time to count stock.`,
+      metric: `${slow[1]} sales`,
+    });
+  }
+
+  const isWeekend = (r: PaymentLite) => [0, 6].includes(istWeekday(r.created_at));
+  const perDay = (list: PaymentLite[]) => (list.length ? list.length / daysWithSales(list) : 0);
+  const weekend = perDay(paid.filter(isWeekend));
+  const weekday = perDay(paid.filter((r) => !isWeekend(r)));
+  if (weekend && weekday) {
+    patterns.push({
+      id: "weekday_weekend",
+      title: "Weekdays and weekends",
+      detail: `On days with sales: ${weekday.toFixed(1)} a day on weekdays, ${weekend.toFixed(1)} on weekends.`,
+    });
+    if (weekend > weekday * 1.3) {
+      recommendations.push({
+        id: "focus_weekend",
+        kind: "focus",
+        title: "Stock up before the weekend",
+        reason: "Weekend days bring clearly more sales than weekdays.",
+      });
+    }
+  }
+
+  const amounts = new Map<number, number>();
+  for (const r of paid) amounts.set(r.amount_paise, (amounts.get(r.amount_paise) ?? 0) + 1);
+  const common = [...amounts.entries()].sort((a, b) => b[1] - a[1])[0];
+  if (common && common[1] >= 3) {
+    patterns.push({
+      id: "same_amount",
+      title: "Most common amount",
+      detail: `₹${(common[0] / 100).toFixed(2)} was paid ${common[1]} times. Two open payments of one amount look the same in your bank messages, so finish one first or add a note.`,
+      metric: `${common[1]}×`,
+    });
+  }
+
+  const timeoutRate = expired / total;
+  patterns.push({
+    id: "timeout_rate",
+    title: "Ran out of time",
+    detail: `${expired} of ${total} payments were not confirmed in time.`,
+    metric: `${(timeoutRate * 100).toFixed(1)}%`,
+  });
+  if (timeoutRate >= 0.15) {
+    recommendations.push({
+      id: "focus_timeouts",
+      kind: "focus",
+      title: "Let fewer payments run out of time",
+      reason: "Show the QR only when the customer is ready to pay, and confirm as soon as the money arrives.",
+    });
+  }
 }
 
 export function buildInsights(opts: {
@@ -67,167 +148,17 @@ export function buildInsights(opts: {
   const patterns: InsightPattern[] = [];
   const recommendations: InsightRecommendation[] = [];
 
-  if (rows.length === 0) {
+  const enoughData = rows.length >= MIN_PAYMENTS && daysWithSales(rows) >= MIN_DAYS;
+  if (!enoughData) {
     patterns.push({
       id: "no_data",
       title: "Not enough payments yet",
-      detail: "Create a few checkouts and confirm them — patterns appear after activity.",
+      detail: `Patterns appear after about ${MIN_PAYMENTS} payments over ${MIN_DAYS} different days. A few sales say little about a shop.`,
+      metric: `${rows.length} so far`,
     });
-    recommendations.push({
-      id: "start_checkout",
-      kind: "focus",
-      title: "Run a few real or test payments",
-      reason: "Insights need at least a handful of settled sessions to spot peaks.",
-      source: "heuristic",
-    });
-    return {
-      from,
-      to,
-      shopId: opts.shopId ?? null,
-      patterns,
-      recommendations,
-      llmEnabled: Boolean(config.insightsLlmKey),
-      llmUsed: false,
-      note: "Heuristic engine only — no LLM call made.",
-    };
+  } else {
+    addPaymentPatterns(rows, patterns, recommendations);
   }
-
-  // Peak / slow hours
-  const hourCounts = new Map<number, number>();
-  const hourSuccess = new Map<number, number>();
-  const dowCounts = new Map<number, { total: number; success: number }>();
-  const amountBuckets = new Map<number, number>();
-  let expired = 0;
-  let success = 0;
-  let total = rows.length;
-
-  for (const r of rows) {
-    const h = hourOf(r.created_at);
-    hourCounts.set(h, (hourCounts.get(h) ?? 0) + 1);
-    if (r.status === "SUCCESS") {
-      hourSuccess.set(h, (hourSuccess.get(h) ?? 0) + 1);
-      success++;
-    }
-    if (r.status === "EXPIRED") expired++;
-    const d = dowOf(r.created_at);
-    const cur = dowCounts.get(d) ?? { total: 0, success: 0 };
-    cur.total++;
-    if (r.status === "SUCCESS") cur.success++;
-    dowCounts.set(d, cur);
-    if (r.status === "SUCCESS" || r.status === "ACTIVE" || r.status === "PROCESSING") {
-      amountBuckets.set(r.amount_paise, (amountBuckets.get(r.amount_paise) ?? 0) + 1);
-    }
-  }
-
-  const sortedHours = [...hourCounts.entries()].sort((a, b) => b[1] - a[1]);
-  const peak = sortedHours[0];
-  const slow = [...hourCounts.entries()].sort((a, b) => a[1] - b[1])[0];
-
-  if (peak) {
-    patterns.push({
-      id: "peak_hour",
-      title: "Peak hour",
-      detail: `Most sessions land around ${String(peak[0]).padStart(2, "0")}:00 UTC (${peak[1]} payments).`,
-      metric: `${peak[1]} txns`,
-    });
-    recommendations.push({
-      id: "focus_peak",
-      kind: "focus",
-      title: `Staff the counter near ${String(peak[0]).padStart(2, "0")}:00`,
-      reason: "Peak traffic — keep Display kiosk + Confirm screen ready.",
-      source: "heuristic",
-    });
-  }
-
-  if (slow && peak && slow[0] !== peak[0] && slow[1] < peak[1]) {
-    patterns.push({
-      id: "slow_hour",
-      title: "Slow period",
-      detail: `Quietest sampled hour is ${String(slow[0]).padStart(2, "0")}:00 UTC (${slow[1]} payments).`,
-      metric: `${slow[1]} txns`,
-    });
-    recommendations.push({
-      id: "deprioritize_slow",
-      kind: "deprioritize",
-      title: `Avoid stocking rushes at ${String(slow[0]).padStart(2, "0")}:00`,
-      reason: "Low footfall window — better for inventory counts than checkout pressure.",
-      source: "heuristic",
-    });
-  }
-
-  // Same-amount collisions
-  const colliding = [...amountBuckets.entries()].filter(([, c]) => c >= 3);
-  if (colliding.length > 0) {
-    colliding.sort((a, b) => b[1] - a[1]);
-    const [amt, cnt] = colliding[0]!;
-    patterns.push({
-      id: "same_amount",
-      title: "Same-amount collisions",
-      detail: `₹${(amt / 100).toFixed(2)} appeared ${cnt} times — FIFO same-amount guard may warn often.`,
-      metric: `${cnt}×`,
-    });
-    recommendations.push({
-      id: "deprioritize_same_amount",
-      kind: "deprioritize",
-      title: "Avoid stacking identical ticket amounts",
-      reason: "Same-amount in-progress returns 409 unless confirmDuplicate — stagger or add note.",
-      source: "heuristic",
-    });
-  }
-
-  const timeoutRate = total > 0 ? expired / total : 0;
-  patterns.push({
-    id: "timeout_rate",
-    title: "Timeout rate",
-    detail: `${expired} of ${total} sessions expired (${(timeoutRate * 100).toFixed(1)}%).`,
-    metric: `${(timeoutRate * 100).toFixed(1)}%`,
-  });
-  if (timeoutRate >= 0.15) {
-    recommendations.push({
-      id: "focus_timeouts",
-      kind: "focus",
-      title: "Cut expired checkouts",
-      reason: "High TTL expiry — shorten queue time or raise PAYMENT_TTL_MS for slow counters.",
-      source: "heuristic",
-    });
-  }
-
-  let weekday = 0;
-  let weekend = 0;
-  for (const [d, v] of dowCounts) {
-    if (d === 0 || d === 6) weekend += v.total;
-    else weekday += v.total;
-  }
-  patterns.push({
-    id: "weekday_weekend",
-    title: "Weekday vs weekend",
-    detail: `Weekday sessions ${weekday}, weekend ${weekend}.`,
-    metric: `${weekday}:${weekend}`,
-  });
-  if (weekend > weekday * 0.6 && weekend > 0) {
-    recommendations.push({
-      id: "focus_weekend",
-      kind: "focus",
-      title: "Lean into weekend Display uptime",
-      reason: "Weekend volume is meaningful relative to weekdays.",
-      source: "heuristic",
-    });
-  } else if (weekday > weekend * 2) {
-    recommendations.push({
-      id: "deprioritize_weekend_stock",
-      kind: "deprioritize",
-      title: "Don't over-prep weekend SKUs from payment patterns alone",
-      reason: "Most payment activity is weekday — validate with inventory turns.",
-      source: "heuristic",
-    });
-  }
-
-  patterns.push({
-    id: "success_share",
-    title: "Success share",
-    detail: `${success} successful of ${total} payments.`,
-    metric: `${total > 0 ? ((success / total) * 100).toFixed(1) : 0}%`,
-  });
 
   // Pharmacy near-expiry (inventory flag for insights)
   const pharmacyShop = opts.shopId
@@ -267,30 +198,27 @@ export function buildInsights(opts: {
       const top = near.slice(0, 5);
       patterns.push({
         id: "pharmacy_near_expiry",
-        title: "Near-expiry stock",
+        title: "Expires within 60 days",
         detail: top
           .map(
             (t) =>
               `${t.name} (${t.days! < 0 ? "expired" : `${t.days}d`}${t.qty ? `, qty ${t.qty}` : ""})`
           )
           .join("; "),
-        metric: `${near.length} SKUs ≤60d`,
+        metric: `${near.length} items`,
       });
       recommendations.push({
         id: "focus_expiry_push",
         kind: "focus",
-        title: "Push near-expiry pharmacy SKUs",
-        reason:
-          "Items within 60 days of expiry — promote or discount before write-off (slow-mover tip).",
-        source: "heuristic",
+        title: "Sell items that expire soon first",
+        reason: "They expire within 60 days. A small discount costs less than throwing them away.",
       });
       if (near.some((n) => (n.days ?? 0) < 0)) {
         recommendations.push({
           id: "deprioritize_expired",
           kind: "deprioritize",
-          title: "Quarantine expired lots",
-          reason: "Expired inventory should not sell — pull from shelf first.",
-          source: "heuristic",
+          title: "Take expired items off the shelf",
+          reason: "NXPayment refuses to sell them. Return or destroy them.",
         });
       }
     }
@@ -301,50 +229,11 @@ export function buildInsights(opts: {
   const deprioritize = recommendations.filter((r) => r.kind === "deprioritize").slice(0, 3);
   const trimmed = [...focus, ...deprioritize];
 
-  const llmEnabled = Boolean(config.insightsLlmKey);
-  let llmUsed = false;
-  let note = "Heuristic pattern engine — recommendations are deterministic.";
-
-  if (llmEnabled) {
-    // Optional adapter: only call if key present. Without a real provider URL we stay heuristic.
-    // Never send VPA/tokens — aggregates only. Slice 1 does not invent LLM prose when the call isn't made.
-    const summarized = maybeLlmSummarize({
-      patterns,
-      success,
-      total,
-      timeoutRate,
-    });
-    if (summarized) {
-      llmUsed = true;
-      note = "LLM adapter returned a summary overlay; base patterns remain heuristic.";
-      trimmed.unshift(...summarized);
-    } else {
-      note =
-        "INSIGHTS_LLM_KEY is set but no provider completed a call — showing heuristics only (not claimed as LLM).";
-    }
-  }
-
   return {
     from,
     to,
     shopId: opts.shopId ?? null,
     patterns,
     recommendations: trimmed.slice(0, 6),
-    llmEnabled,
-    llmUsed,
-    note,
   };
-}
-
-/** Best-effort optional LLM — returns null unless a real response is available. */
-function maybeLlmSummarize(_agg: {
-  patterns: InsightPattern[];
-  success: number;
-  total: number;
-  timeoutRate: number;
-}): InsightRecommendation[] | null {
-  // Slice 1: do not call external APIs without an explicit provider endpoint.
-  // Key presence alone must not fabricate LLM output.
-  if (!config.insightsLlmKey || !config.insightsLlmUrl) return null;
-  return null;
 }

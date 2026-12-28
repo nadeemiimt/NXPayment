@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useParams } from "next/navigation";
 import { QRCodeSVG } from "qrcode.react";
-import { api, type DisplayState } from "@/lib/api";
+import { api, type ApiError, type DisplayState } from "@/lib/api";
+import { usePoll } from "@/lib/use-poll";
 import { formatInr } from "@/lib/utils";
 
 export default function DisplayKioskPage() {
@@ -11,28 +12,25 @@ export default function DisplayKioskPage() {
   const [display, setDisplay] = useState<DisplayState | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let alive = true;
-    const tick = async () => {
+  usePoll(
+    async () => {
       try {
         const r = await api.getDisplay(params.code);
-        if (alive) {
-          setDisplay(r.display);
-          setError(null);
-        }
+        setDisplay(r.display);
+        setError(null);
       } catch (e) {
-        if (alive) setError(e instanceof Error ? e.message : "Unavailable");
+        setError((e as Error).message);
+        if ((e as ApiError).status === 404) {
+          setDisplay(null);
+          return true;
+        }
       }
-    };
-    tick();
-    const poll = setInterval(tick, 1000);
-    return () => {
-      alive = false;
-      clearInterval(poll);
-    };
-  }, [params.code]);
+    },
+    1500,
+    params.code
+  );
 
-  if (error) {
+  if (error && !display) {
     return (
       <main className="kiosk-root flex min-h-screen items-center justify-center px-6 text-center">
         <p className="text-lg text-[#f0d9a8]">{error}</p>
@@ -107,7 +105,7 @@ export default function DisplayKioskPage() {
           )}
 
           <p className="mt-8 max-w-md text-sm text-[#9cb89a]">
-            Pay to the merchant’s UPI. NXPayment does not hold funds.
+            {error ? "Reconnecting to the shop computer…" : "Pay to the merchant’s UPI. NXPayment does not hold funds."}
           </p>
         </section>
       </div>

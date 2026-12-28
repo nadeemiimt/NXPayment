@@ -1,4 +1,4 @@
-/** Heuristic scorer: match observed bank credits to open UPI payments. */
+/** Match bank credits the merchant has seen to open UPI payments. */
 
 export interface ObservedCredit {
   id?: string;
@@ -14,7 +14,6 @@ export interface OpenPaymentCandidate {
   amountPaise: number;
   createdAt: string;
   expiresAt: string;
-  note?: string | null;
   sameAmountCount: number;
 }
 
@@ -31,10 +30,6 @@ export interface ConfirmMatch {
   recommendConfirm: boolean;
 }
 
-function minutesBetween(aIso: string, bIso: string): number {
-  return Math.abs(new Date(aIso).getTime() - new Date(bIso).getTime()) / 60_000;
-}
-
 export function confidenceFromScore(score: number): MatchConfidence {
   if (score >= 80) return "high";
   if (score >= 55) return "medium";
@@ -42,100 +37,84 @@ export function confidenceFromScore(score: number): MatchConfidence {
   return "none";
 }
 
+/** Bank clocks and the shop computer may differ a little. */
+const CLOCK_SKEW_MS = 60_000;
+
 /**
- * Score one credit against one open payment.
- * Factors: exact/near amount, time proximity, optional UTR presence, same-amount collisions.
+ * The QR fixes the amount, so a different amount is a different payment, and money seen
+ * before the QR existed cannot be for it. Both rule a credit out completely.
  */
 export function scoreCreditAgainstPayment(
   credit: ObservedCredit,
-  payment: OpenPaymentCandidate,
-  opts?: { windowMinutes?: number }
+  payment: OpenPaymentCandidate
 ): ConfirmMatch {
-  const windowMinutes = opts?.windowMinutes ?? 30;
   const reasons: string[] = [];
+  const afterMs = Date.parse(credit.observedAt) - Date.parse(payment.createdAt);
+  const collision = payment.sameAmountCount > 1;
   let score = 0;
 
-  const amountDelta = Math.abs(credit.amountPaise - payment.amountPaise);
-  if (amountDelta === 0) {
-    score += 55;
+  if (credit.amountPaise !== payment.amountPaise) reasons.push("amount_mismatch");
+  if (!(afterMs >= -CLOCK_SKEW_MS)) reasons.push("before_payment");
+  const possible = reasons.length === 0;
+
+  if (possible) {
+    score = 55;
     reasons.push("exact_amount");
-  } else if (amountDelta <= 100) {
-    // ≤ ₹1
-    score += 35;
-    reasons.push("near_amount_1r");
-  } else if (amountDelta <= 500) {
-    score += 15;
-    reasons.push("near_amount_5r");
-  } else {
-    reasons.push("amount_mismatch");
+    if (afterMs <= 5 * 60_000) {
+      score += 30;
+      reasons.push("within_5m");
+    } else if (afterMs <= 30 * 60_000) {
+      score += 18;
+      reasons.push("within_30m");
+    } else {
+      score -= 15;
+      reasons.push("outside_window");
+    }
+    if (credit.utr && credit.utr.trim().length >= 8) {
+      score += 10;
+      reasons.push("utr_present");
+    }
+    if (collision) {
+      score -= 40;
+      reasons.push("same_amount_collision");
+    }
   }
 
-  const mins = minutesBetween(credit.observedAt, payment.createdAt);
-  if (mins <= 5) {
-    score += 30;
-    reasons.push("within_5m");
-  } else if (mins <= windowMinutes) {
-    score += 18;
-    reasons.push(`within_${windowMinutes}m`);
-  } else if (mins <= windowMinutes * 2) {
-    score += 5;
-    reasons.push("stale_window");
-  } else {
-    reasons.push("outside_window");
-  }
-
-  if (credit.utr && credit.utr.trim().length >= 8) {
-    score += 10;
-    reasons.push("utr_present");
-  }
-
-  const sameAmountCollision = payment.sameAmountCount > 1;
-  if (sameAmountCollision) {
-    score = Math.max(0, score - 20);
-    reasons.push("same_amount_collision");
-  }
-
-  score = Math.max(0, Math.min(100, score));
   const confidence = confidenceFromScore(score);
-
   return {
     paymentId: payment.id,
-    creditId: credit.id ?? null,
+    creditId: possible ? (credit.id ?? null) : null,
     score,
     confidence,
     reasons,
-    sameAmountCollision,
+    sameAmountCollision: collision,
     sameAmountCount: payment.sameAmountCount,
-    recommendConfirm: confidence === "high" || confidence === "medium",
+    recommendConfirm: possible && !collision && (confidence === "high" || confidence === "medium"),
   };
 }
 
-/** Best credit match per open payment (or empty assist if no credits). */
+/** Best possible credit per open payment, or an empty result when none can fit. */
 export function buildConfirmAssists(
   payments: OpenPaymentCandidate[],
   credits: ObservedCredit[]
 ): ConfirmMatch[] {
   return payments.map((payment) => {
-    if (credits.length === 0) {
-      return {
-        paymentId: payment.id,
-        creditId: null,
-        score: payment.sameAmountCount > 1 ? 20 : 40,
-        confidence: payment.sameAmountCount > 1 ? "low" : "low",
-        reasons:
-          payment.sameAmountCount > 1
-            ? ["no_credit_observed", "same_amount_collision"]
-            : ["no_credit_observed"],
-        sameAmountCollision: payment.sameAmountCount > 1,
-        sameAmountCount: payment.sameAmountCount,
-        recommendConfirm: false,
-      };
-    }
     let best: ConfirmMatch | null = null;
     for (const credit of credits) {
       const m = scoreCreditAgainstPayment(credit, payment);
-      if (!best || m.score > best.score) best = m;
+      if (m.score > 0 && (!best || m.score > best.score)) best = m;
     }
-    return best!;
+    if (best) return best;
+    const collision = payment.sameAmountCount > 1;
+    return {
+      paymentId: payment.id,
+      creditId: null,
+      score: 0,
+      confidence: "none",
+      reasons: collision ? ["no_credit_observed", "same_amount_collision"] : ["no_credit_observed"],
+      sameAmountCollision: collision,
+      sameAmountCount: payment.sameAmountCount,
+      recommendConfirm: false,
+    };
   });
 }

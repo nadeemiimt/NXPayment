@@ -1,11 +1,14 @@
 import { getDb } from "../db/schema.js";
+import { istDate, istSql } from "../lib/ist.js";
 import {
   dayBounds,
   financialYearBounds,
   monthBounds,
-  type GstBreakdown,
 } from "../lib/money-gst.js";
 import { getGstSettings } from "./gst-settings.js";
+import { REPORT_DATE_SQL } from "./payments.js";
+
+const AT = REPORT_DATE_SQL;
 
 type PaymentStatus = string;
 
@@ -72,7 +75,7 @@ export function getReportTotals(opts: {
               COALESCE(SUM(CASE WHEN status = 'SUCCESS' THEN COALESCE(igst_paise,0) ELSE 0 END), 0) as igst,
               COALESCE(SUM(CASE WHEN status = 'SUCCESS' THEN COALESCE(taxable_paise, amount_paise) ELSE 0 END), 0) as taxable
        FROM payments
-       WHERE created_at >= ? AND created_at <= ?${shop.sql}
+       WHERE ${AT} >= ? AND ${AT} <= ?${shop.sql}
        GROUP BY status`
     )
     .all(opts.from, opts.to, ...shop.params) as AggRow[];
@@ -117,6 +120,15 @@ export function getReportTotals(opts: {
   return totals;
 }
 
+function validDate(input?: string): string | null {
+  const d = input?.slice(0, 10);
+  if (!d) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(Date.parse(d))) {
+    throw Object.assign(new Error("Date must look like 2026-04-01"), { statusCode: 400 });
+  }
+  return d;
+}
+
 export function resolvePeriod(opts: {
   period: "daily" | "monthly" | "financial_year";
   date?: string;
@@ -124,19 +136,14 @@ export function resolvePeriod(opts: {
   month?: number;
 }): { from: string; to: string; label: string } {
   const gst = getGstSettings();
-  if (opts.period === "daily") {
-    const d = (opts.date ?? new Date().toISOString().slice(0, 10)).slice(0, 10);
-    const b = dayBounds(d);
-    return { ...b, label: d };
-  }
+  const date = validDate(opts.date) ?? istDate();
+  if (opts.period === "daily") return { ...dayBounds(date), label: date };
   if (opts.period === "monthly") {
-    const now = new Date();
-    const y = opts.year ?? now.getUTCFullYear();
-    const m = opts.month ?? now.getUTCMonth() + 1;
-    const b = monthBounds(y, m);
-    return { ...b, label: `${y}-${String(m).padStart(2, "0")}` };
+    const y = opts.year ?? Number(date.slice(0, 4));
+    const m = opts.month ?? Number(date.slice(5, 7));
+    return { ...monthBounds(y, m), label: `${y}-${String(m).padStart(2, "0")}` };
   }
-  const ref = opts.date ? new Date(opts.date) : new Date();
+  const ref = new Date(dayBounds(date).from);
   const fy = financialYearBounds(ref, gst.fyStartMonth);
   return { from: fy.from.toISOString(), to: fy.to.toISOString(), label: fy.label };
 }
@@ -149,11 +156,11 @@ export function chartByDayOfWeek(opts: {
   const shop = shopClause(opts.shopId);
   const rows = getDb()
     .prepare(
-      `SELECT CAST(strftime('%w', created_at) AS INTEGER) as dow,
+      `SELECT CAST(strftime('%w', ${istSql(AT)}) AS INTEGER) as dow,
               COUNT(*) as cnt,
               COALESCE(SUM(CASE WHEN status = 'SUCCESS' THEN amount_paise ELSE 0 END), 0) as sales
        FROM payments
-       WHERE created_at >= ? AND created_at <= ?${shop.sql}
+       WHERE ${AT} >= ? AND ${AT} <= ?${shop.sql}
        GROUP BY dow`
     )
     .all(opts.from, opts.to, ...shop.params) as { dow: number; cnt: number; sales: number }[];
@@ -179,11 +186,11 @@ export function chartByHour(opts: {
   const shop = shopClause(opts.shopId);
   const rows = getDb()
     .prepare(
-      `SELECT CAST(strftime('%H', created_at) AS INTEGER) as hour,
+      `SELECT CAST(strftime('%H', ${istSql(AT)}) AS INTEGER) as hour,
               COUNT(*) as cnt,
               SUM(CASE WHEN status = 'SUCCESS' THEN 1 ELSE 0 END) as ok
        FROM payments
-       WHERE created_at >= ? AND created_at <= ?${shop.sql}
+       WHERE ${AT} >= ? AND ${AT} <= ?${shop.sql}
        GROUP BY hour`
     )
     .all(opts.from, opts.to, ...shop.params) as { hour: number; cnt: number; ok: number }[];
@@ -208,11 +215,11 @@ export function chartSuccessTrend(opts: {
   const shop = shopClause(opts.shopId);
   const rows = getDb()
     .prepare(
-      `SELECT substr(created_at, 1, 10) as day,
+      `SELECT substr(${istSql(AT)}, 1, 10) as day,
               COUNT(*) as cnt,
               SUM(CASE WHEN status = 'SUCCESS' THEN 1 ELSE 0 END) as ok
        FROM payments
-       WHERE created_at >= ? AND created_at <= ?${shop.sql}
+       WHERE ${AT} >= ? AND ${AT} <= ?${shop.sql}
        GROUP BY day
        ORDER BY day ASC`
     )
@@ -234,17 +241,18 @@ export function exportCsv(opts: {
   const shop = shopClause(opts.shopId);
   const rows = getDb()
     .prepare(
-      `SELECT id, created_at, status, amount_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise,
+      `SELECT id, created_at, confirmed_at, status, amount_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise,
               gst_rate_percent, shop_id, merchant_order_id, note
        FROM payments
-       WHERE created_at >= ? AND created_at <= ?${shop.sql}
-       ORDER BY created_at ASC`
+       WHERE ${AT} >= ? AND ${AT} <= ?${shop.sql}
+       ORDER BY ${AT} ASC`
     )
     .all(opts.from, opts.to, ...shop.params) as Record<string, unknown>[];
 
   const header = [
     "id",
     "created_at",
+    "confirmed_at",
     "status",
     "amount_paise",
     "taxable_paise",
@@ -263,8 +271,9 @@ export function exportCsv(opts: {
         .map((h) => {
           const v = r[h];
           if (v == null) return "";
-          const s = String(v);
-          return s.includes(",") || s.includes('"') || s.includes("\n")
+          // A cell starting like a formula runs as one in Excel; a leading quote keeps it as text.
+          const s = typeof v === "string" && /^[=+\-@\t\r]/.test(v) ? `'${v}` : String(v);
+          return s.includes(",") || s.includes('"') || /[\r\n]/.test(s)
             ? `"${s.replace(/"/g, '""')}"`
             : s;
         })
@@ -273,34 +282,3 @@ export function exportCsv(opts: {
   }
   return lines.join("\n");
 }
-
-export function gstJsonExport(opts: {
-  from: string;
-  to: string;
-  shopId?: string | null;
-}): {
-  format: "gstr1_shape_stub";
-  from: string;
-  to: string;
-  settings: ReturnType<typeof getGstSettings>;
-  totals: ReportTotals;
-  note: string;
-} {
-  const totals = getReportTotals({
-    from: opts.from,
-    to: opts.to,
-    period: "custom",
-    label: "export",
-    shopId: opts.shopId,
-  });
-  return {
-    format: "gstr1_shape_stub",
-    from: opts.from,
-    to: opts.to,
-    settings: getGstSettings(),
-    totals,
-    note: "Shape ready for future GSTR API — no live GSTN filing in Slice 1",
-  };
-}
-
-export type { GstBreakdown };
