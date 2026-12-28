@@ -35,6 +35,9 @@ export interface Payment {
   updatedAt: string;
   expiresAt: string;
   confirmedAt: string | null;
+  method?: "upi" | "cash" | "card_counter";
+  /** 0 to 100, scored when the payment is created. */
+  riskScore?: number;
 }
 
 export interface MerchantConfig {
@@ -105,10 +108,8 @@ export interface Shop {
 export interface ConfirmAssist {
   paymentId: string;
   creditId: string | null;
-  score: number;
-  confidence: "high" | "medium" | "low" | "none";
-  reasons: string[];
-  sameAmountCollision: boolean;
+  confidence: "high" | "medium" | "none";
+  message: string;
   sameAmountCount: number;
   recommendConfirm: boolean;
 }
@@ -116,6 +117,55 @@ export interface ConfirmAssist {
 export interface PendingAssistRow {
   payment: Payment;
   assist: ConfirmAssist;
+}
+
+/** What a buyer's browser may know about the shop. */
+export interface Storefront {
+  displayName: string;
+  brandName: string;
+  logoUrl: string | null;
+  primaryVpa: string;
+  hideNxChrome: boolean;
+  phoneCheckRequired: boolean;
+}
+
+export interface AutoConfirmSettings {
+  autoConfirm: boolean;
+  trustedSenders: string[];
+  onePaymentAtATime: boolean;
+  hideNxChrome: boolean;
+  phoneCheck: boolean;
+}
+
+export interface AutoConfirmStatus {
+  settings: AutoConfirmSettings;
+  gmail: {
+    appReady: boolean;
+    clientIdLast4: string | null;
+    redirectUri: string;
+    connected: boolean;
+    email: string | null;
+    lastCheckedAt: string | null;
+    error: string | null;
+  };
+  phones: Array<{ id: string; name: string; createdAt: string; lastSeenAt: string | null }>;
+  whatsapp: {
+    connected: boolean;
+    tokenLast4: string | null;
+    templateName: string;
+    templateLang: string;
+  };
+  webhookSecret: { set: boolean; last4: string | null };
+}
+
+export interface MerchantAlert {
+  id: string;
+  kind: string;
+  severity: "info" | "warning" | "critical";
+  title: string;
+  body: string | null;
+  paymentId: string | null;
+  createdAt: string;
 }
 
 export interface MarginCheck {
@@ -338,7 +388,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_URL}${path}`, {
     ...init,
     headers: {
-      "Content-Type": "application/json",
+      ...(init?.body ? { "Content-Type": "application/json" } : {}),
       ...(init?.headers ?? {}),
     },
     cache: "no-store",
@@ -415,6 +465,7 @@ export const api = {
     idempotencyKey?: string;
     confirmDuplicate?: boolean;
     shopId?: string;
+    phonePass?: string;
   }) =>
     request<{ payment: Payment }>("/api/payments", {
       method: "POST",
@@ -427,21 +478,16 @@ export const api = {
     ),
   pending: () => request<{ payments: Payment[] }>("/api/payments/pending"),
   pendingAssist: () =>
-    request<{
-      payments: PendingAssistRow[];
-      llmUsed: boolean;
-      note: string;
-    }>("/api/payments/pending/assist"),
+    request<{ payments: PendingAssistRow[] }>("/api/payments/pending/assist"),
   recordObservedCredit: (body: {
     amountPaise: number;
     observedAt?: string;
     utr?: string | null;
-    source?: string | null;
     note?: string | null;
   }) =>
     request<{
       credit: { id: string; amountPaise: number; observedAt: string; utr: string | null };
-      assist: { payments: PendingAssistRow[]; note: string };
+      assist: { payments: PendingAssistRow[] };
     }>("/api/payments/observed-credits", {
       method: "POST",
       body: JSON.stringify(body),
@@ -470,6 +516,83 @@ export const api = {
         createdAt: string;
       }>;
     }>("/api/merchant/webhooks"),
+
+  getStorefront: () => request<{ storefront: Storefront }>("/api/public/storefront"),
+  sendPhoneCode: (phone: string) =>
+    request<{ challengeId: string }>("/api/public/phone-check/send", {
+      method: "POST",
+      body: JSON.stringify({ phone }),
+    }),
+  verifyPhoneCode: (challengeId: string, code: string) =>
+    request<{ phonePass: string }>("/api/public/phone-check/verify", {
+      method: "POST",
+      body: JSON.stringify({ challengeId, code }),
+    }),
+
+  getAutoConfirm: () => request<AutoConfirmStatus>("/api/merchant/auto-confirm"),
+  updateAutoConfirm: (body: Partial<AutoConfirmSettings>) =>
+    request<AutoConfirmStatus>("/api/merchant/auto-confirm", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  saveWebhookSecret: (secret: string) =>
+    request<AutoConfirmStatus>("/api/merchant/webhook-secret", {
+      method: "PUT",
+      body: JSON.stringify({ secret }),
+    }),
+  saveGoogleApp: (body: { clientId?: string; clientSecret?: string; json?: string }) =>
+    request<AutoConfirmStatus>("/api/merchant/gmail/app", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  removeGoogleApp: () =>
+    request<AutoConfirmStatus>("/api/merchant/gmail/app", { method: "DELETE" }),
+  connectGmail: () => request<{ url: string }>("/api/merchant/gmail/connect", { method: "POST" }),
+  disconnectGmail: () =>
+    request<AutoConfirmStatus>("/api/merchant/gmail/disconnect", { method: "POST" }),
+  checkGmail: () => request<AutoConfirmStatus>("/api/merchant/gmail/check", { method: "POST" }),
+  pairPhone: (name: string) =>
+    request<{ deviceKey: string }>("/api/merchant/phones", {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    }),
+  removePhone: (id: string) =>
+    request<AutoConfirmStatus>(`/api/merchant/phones/${id}`, { method: "DELETE" }),
+  connectWhatsApp: (body: {
+    token?: string;
+    phoneId?: string;
+    templateName?: string;
+    templateLang?: string;
+  }) =>
+    request<AutoConfirmStatus>("/api/merchant/whatsapp", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  disconnectWhatsApp: () =>
+    request<AutoConfirmStatus>("/api/merchant/whatsapp", { method: "DELETE" }),
+  invitePayment: (id: string, phone: string) =>
+    request<{ sent: boolean; shareUrl: string }>(`/api/merchant/payments/${id}/whatsapp`, {
+      method: "POST",
+      body: JSON.stringify({ phone }),
+    }),
+  listAlerts: () =>
+    request<{ alerts: MerchantAlert[]; toReview: number }>("/api/merchant/alerts"),
+  dismissAlerts: (id?: string) =>
+    request<{ alerts: MerchantAlert[]; toReview: number }>("/api/merchant/alerts/dismiss", {
+      method: "POST",
+      body: JSON.stringify({ id }),
+    }),
+  listTillSales: () => request<{ sales: Payment[] }>("/api/merchant/till"),
+  recordTillSale: (body: {
+    amountPaise: number;
+    method: "cash" | "card_counter";
+    note?: string;
+    idempotencyKey?: string;
+  }) =>
+    request<{ payment: Payment }>("/api/merchant/till", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 
   getStorage: () => request<{ storage: StorageSettings }>("/api/merchant/storage"),
   updateStorage: (body: {

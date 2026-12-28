@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { SiteHeader } from "@/components/site-header";
 import { NxAtmosphere } from "@/components/nx-atmosphere";
@@ -14,12 +14,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { api, type MerchantConfig, type Payment } from "@/lib/api";
+import { PhoneCheck } from "@/components/phone-check";
+import { api, type Payment } from "@/lib/api";
+import { useStorefront } from "@/lib/use-storefront";
 import { formatInr } from "@/lib/utils";
 
 export default function CheckoutStartPage() {
   const router = useRouter();
-  const [config, setConfig] = useState<MerchantConfig | null>(null);
+  const { storefront, loaded, ownBrand } = useStorefront();
+  const [phonePass, setPhonePass] = useState<string | null>(null);
+  const [needsPhone, setNeedsPhone] = useState(false);
   const [rupees, setRupees] = useState("100");
   const [orderId, setOrderId] = useState("");
   const [note, setNote] = useState("");
@@ -27,10 +31,8 @@ export default function CheckoutStartPage() {
   const [error, setError] = useState<string | null>(null);
   const [dupOpen, setDupOpen] = useState(false);
   const [existing, setExisting] = useState<Payment[]>([]);
-
-  useEffect(() => {
-    api.getConfig().then((r) => setConfig(r.config)).catch(() => setConfig(null));
-  }, []);
+  const [anyAmount, setAnyAmount] = useState(false);
+  const askPhone = (needsPhone || storefront?.phoneCheckRequired) && !phonePass;
 
   async function create(confirmDuplicate = false) {
     setLoading(true);
@@ -47,6 +49,7 @@ export default function CheckoutStartPage() {
         merchantOrderId: orderId || undefined,
         note: note || undefined,
         confirmDuplicate,
+        phonePass: phonePass ?? undefined,
         idempotencyKey: confirmDuplicate
           ? undefined
           : `web-${amountPaise}-${Date.now()}`,
@@ -56,12 +59,18 @@ export default function CheckoutStartPage() {
     } catch (err) {
       const e = err as Error & {
         status?: number;
-        body?: { existing?: Payment[]; message?: string; requireConfirmDuplicate?: boolean };
+        body?: { error?: string; existing?: Payment[] };
       };
       if (e.status === 409) {
         setExisting(e.body?.existing ?? []);
+        setAnyAmount(e.body?.error === "payment_in_progress");
         setDupOpen(true);
       } else {
+        if (e.body?.error === "phone_check_required") {
+          setPhonePass(null);
+          setNeedsPhone(true);
+          setDupOpen(false);
+        }
         setError(e.message);
       }
     } finally {
@@ -73,25 +82,29 @@ export default function CheckoutStartPage() {
     <main className="relative min-h-screen overflow-x-hidden">
       <NxAtmosphere />
       <div className="relative z-10">
-        <SiteHeader />
+        <div className={loaded ? undefined : "invisible"}>
+          <SiteHeader shop={ownBrand} />
+        </div>
         <div className="mx-auto max-w-lg px-4 pb-16 pt-2 sm:px-5 sm:pt-4">
           <div className="nx-rise mb-5 flex items-center gap-3">
-            <NxLogo size={40} />
+            {loaded && !ownBrand && <NxLogo size={40} />}
             <div>
-              <p className="text-xs font-medium uppercase tracking-[0.2em] text-[var(--nx-accent)] sm:text-sm">
-                NXPayment · SimpleCheckout
-              </p>
+              {loaded && !ownBrand && (
+                <p className="text-xs font-medium uppercase tracking-[0.2em] text-[var(--nx-accent)] sm:text-sm">
+                  NXPayment · SimpleCheckout
+                </p>
+              )}
               <h1 className="font-display mt-1 text-3xl font-semibold leading-tight text-[var(--nx-ink)] sm:text-4xl">
-                Pay {config?.displayName ?? "merchant"}
+                Pay {storefront?.displayName ?? "merchant"}
               </h1>
             </div>
           </div>
           <p className="nx-rise text-[var(--nx-muted)]" style={{ animationDelay: "60ms" }}>
             Funds go directly to{" "}
             <span className="break-all font-medium text-[var(--nx-ink)]">
-              {config?.primaryVpa ?? "merchant VPA"}
+              {storefront?.primaryVpa ?? "merchant VPA"}
             </span>
-            . NXPayment never holds the money.
+            .{ownBrand ? "" : " NXPayment never holds the money."}
           </p>
 
           <div
@@ -125,8 +138,10 @@ export default function CheckoutStartPage() {
                 placeholder="Table 4"
               />
             </label>
-            {error && <p className="text-sm text-[#9B2C2C]">{error}</p>}
-            <Button className="w-full" size="lg" disabled={loading} onClick={() => create(false)}>
+            {askPhone && <PhoneCheck onVerified={setPhonePass} />}
+            {phonePass && <p className="text-sm text-[var(--nx-accent)]">Your number is verified.</p>}
+            {error && !askPhone && <p className="text-sm text-[#9B2C2C]">{error}</p>}
+            <Button className="w-full" size="lg" disabled={loading || !!askPhone} onClick={() => create(false)}>
               {loading ? "Creating…" : "Continue to UPI"}
             </Button>
           </div>
@@ -136,10 +151,13 @@ export default function CheckoutStartPage() {
       <Dialog open={dupOpen} onOpenChange={setDupOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Same amount already in progress</DialogTitle>
+            <DialogTitle>
+              {anyAmount ? "Another payment is in progress" : "Same amount already in progress"}
+            </DialogTitle>
             <DialogDescription>
-              Another payment for {formatInr(Math.round(Number(rupees) * 100) || 0)} is waiting
-              for merchant confirmation. Start another only if this is intentional.
+              {anyAmount
+                ? "This shop takes one payment at a time. Wait for the first one to finish, or start another if the shop agrees."
+                : `Another payment for ${formatInr(Math.round(Number(rupees) * 100) || 0)} is waiting for merchant confirmation. Start another only if this is intentional.`}
             </DialogDescription>
           </DialogHeader>
           {existing[0] && (

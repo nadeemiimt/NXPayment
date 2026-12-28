@@ -222,6 +222,7 @@ async function gmailGet<T>(path: string, token: string): Promise<T> {
     throw new GmailError("Gmail did not respond. Try again.");
   });
   if (res.status === 401) accessToken = null;
+  if (res.status === 403) throw new GmailError("Gmail refused access. Turn on the Gmail API in your Google Cloud project.");
   if (!res.ok) throw new GmailError(`Gmail refused the request (HTTP ${res.status}).`);
   return (await res.json()) as T;
 }

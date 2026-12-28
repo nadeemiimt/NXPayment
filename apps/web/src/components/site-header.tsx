@@ -3,7 +3,28 @@
 import Link from "next/link";
 import { NxBrand } from "@/components/nx-logo";
 
-export function SiteHeader({ tone = "default" }: { tone?: "default" | "minimal" }) {
+export function SiteHeader({
+  tone = "default",
+  shop,
+}: {
+  tone?: "default" | "minimal";
+  /** Shows the merchant's own name in place of NXPayment. */
+  shop?: { brandName: string; logoUrl: string | null } | null;
+}) {
+  if (shop) {
+    return (
+      <header className="site-header relative z-20 mx-auto w-full max-w-5xl px-4 py-4 sm:px-5 sm:py-5">
+        <div className="flex min-h-11 items-center gap-3">
+          {shop.logoUrl && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={shop.logoUrl} alt="" className="h-9 w-9 rounded-md object-contain" />
+          )}
+          <span className="font-display text-xl font-semibold sm:text-2xl">{shop.brandName}</span>
+        </div>
+      </header>
+    );
+  }
+
   return (
     <header className="site-header relative z-20 mx-auto w-full max-w-5xl px-4 py-4 sm:px-5 sm:py-5">
       <div className="flex items-center justify-between gap-3">

@@ -9,6 +9,8 @@ import {
 } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Field, ToggleRow } from "@/components/setup/fields";
+import { AutoConfirmSetup } from "@/components/setup/auto-confirm-setup";
 
 export default function OnboardingPage() {
   const [form, setForm] = useState({
@@ -197,6 +199,8 @@ export default function OnboardingPage() {
         </div>
       </section>
 
+      <AutoConfirmSetup />
+
       <section className="mt-10 border-t border-[var(--nx-mist)] pt-8">
         <h2 className="font-display text-xl font-semibold">Shopping agents</h2>
         <p className="mt-1 text-sm text-[var(--nx-muted)]">
@@ -307,41 +311,5 @@ export default function OnboardingPage() {
         </p>
       )}
     </div>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label className="block text-sm font-medium">
-      {label}
-      <div className="mt-1.5">{children}</div>
-    </label>
-  );
-}
-
-function ToggleRow({
-  label,
-  hint,
-  checked,
-  onChange,
-}: {
-  label: string;
-  hint?: string;
-  checked: boolean;
-  onChange: (on: boolean) => void;
-}) {
-  return (
-    <label className="flex cursor-pointer items-start justify-between gap-4 rounded-md border border-[var(--nx-mist)] px-3 py-3">
-      <span>
-        <span className="block text-sm font-medium text-[var(--nx-ink)]">{label}</span>
-        {hint && <span className="mt-0.5 block text-xs text-[var(--nx-muted)]">{hint}</span>}
-      </span>
-      <input
-        type="checkbox"
-        className="mt-1 h-4 w-4 accent-[var(--nx-accent)]"
-        checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-      />
-    </label>
   );
 }

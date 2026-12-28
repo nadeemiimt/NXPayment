@@ -1,14 +1,21 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { ShopSwitcher } from "@/components/shop-switcher";
+
+/** Sent by the Alerts page so the count here changes at once. */
+export const ALERTS_CHANGED = "nx-alerts-changed";
 
 const links = [
   { href: "/merchant", label: "Home" },
   { href: "/merchant/pending", label: "Confirm" },
   { href: "/merchant/payments", label: "Payments" },
+  { href: "/merchant/till", label: "Till" },
+  { href: "/merchant/alerts", label: "Alerts" },
   { href: "/merchant/reports", label: "Reports" },
   { href: "/merchant/insights", label: "Insights" },
   { href: "/merchant/inventory", label: "Inventory" },
@@ -22,9 +29,11 @@ const links = [
 
 function NavLinks({
   pathname,
+  alertCount,
   className,
 }: {
   pathname: string;
+  alertCount: number;
   className?: string;
 }) {
   return (
@@ -46,6 +55,11 @@ function NavLinks({
             )}
           >
             {l.label}
+            {l.href === "/merchant/alerts" && alertCount > 0 && (
+              <span className="ml-1.5 rounded-full bg-[#9B2C2C] px-1.5 text-xs font-medium text-white">
+                {alertCount}
+              </span>
+            )}
           </Link>
         );
       })}
@@ -55,6 +69,20 @@ function NavLinks({
 
 export function MerchantNav() {
   const pathname = usePathname();
+  const [alertCount, setAlertCount] = useState(0);
+
+  useEffect(() => {
+    const load = () => api.listAlerts().then((r) => setAlertCount(r.toReview)).catch(() => undefined);
+    const onChange = (e: Event) => setAlertCount((e as CustomEvent<number>).detail);
+    load();
+    const timer = setInterval(load, 15_000);
+    window.addEventListener(ALERTS_CHANGED, onChange);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener(ALERTS_CHANGED, onChange);
+    };
+  }, []);
+
   const activeLabel =
     links.find((l) =>
       l.href === "/merchant"
@@ -78,7 +106,7 @@ export function MerchantNav() {
             data-merchant-nav
             className="mt-2 grid grid-cols-2 gap-1 rounded-lg border border-[var(--nx-line)] bg-white/90 p-2 backdrop-blur-sm"
           >
-            <NavLinks pathname={pathname} className="contents" />
+            <NavLinks pathname={pathname} alertCount={alertCount} className="contents" />
           </nav>
         </details>
         <div className="ml-auto">
@@ -87,7 +115,7 @@ export function MerchantNav() {
       </div>
 
       <nav data-merchant-nav className="hidden gap-1 overflow-x-auto pb-2 md:flex">
-        <NavLinks pathname={pathname} className="flex gap-1" />
+        <NavLinks pathname={pathname} alertCount={alertCount} className="flex gap-1" />
       </nav>
     </div>
   );

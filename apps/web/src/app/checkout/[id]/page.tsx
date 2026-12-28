@@ -8,6 +8,8 @@ import { SiteHeader } from "@/components/site-header";
 import { NxAtmosphere } from "@/components/nx-atmosphere";
 import { NxLogo } from "@/components/nx-logo";
 import { Button } from "@/components/ui/button";
+import { UpiAppButtons } from "@/components/upi-app-buttons";
+import { useStorefront } from "@/lib/use-storefront";
 import { api, type Payment, type PaymentStatus } from "@/lib/api";
 import { formatInr } from "@/lib/utils";
 
@@ -49,6 +51,7 @@ function statusCopy(status: PaymentStatus): { title: string; body: string } {
 
 export default function CheckoutStatusPage() {
   const params = useParams<{ id: string }>();
+  const { loaded, ownBrand } = useStorefront();
   const [payment, setPayment] = useState<Payment | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
@@ -89,12 +92,18 @@ export default function CheckoutStatusPage() {
     return Math.max(0, new Date(payment.expiresAt).getTime() - now);
   }, [payment, now]);
 
+  const header = (
+    <div className={loaded ? undefined : "invisible"}>
+      <SiteHeader tone="minimal" shop={ownBrand} />
+    </div>
+  );
+
   if (error) {
     return (
       <main className="relative min-h-screen overflow-x-hidden">
         <NxAtmosphere />
         <div className="relative z-10">
-          <SiteHeader tone="minimal" />
+          {header}
           <p className="px-4 text-[#9B2C2C] sm:px-5">{error}</p>
         </div>
       </main>
@@ -106,7 +115,7 @@ export default function CheckoutStatusPage() {
       <main className="relative min-h-screen overflow-x-hidden">
         <NxAtmosphere />
         <div className="relative z-10">
-          <SiteHeader tone="minimal" />
+          {header}
           <p className="px-4 text-[var(--nx-muted)] sm:px-5">Loading checkout…</p>
         </div>
       </main>
@@ -120,14 +129,16 @@ export default function CheckoutStatusPage() {
     <main className="relative min-h-screen overflow-x-hidden">
       <NxAtmosphere />
       <div className="relative z-10">
-        <SiteHeader tone="minimal" />
+        {header}
         <div className="mx-auto max-w-lg px-4 pb-20 sm:px-5">
-          <div className="nx-rise mb-4 flex items-center gap-3">
-            <NxLogo size={36} />
-            <p className="text-xs font-medium uppercase tracking-[0.2em] text-[var(--nx-accent)] sm:text-sm">
-              NXPayment checkout
-            </p>
-          </div>
+          {loaded && !ownBrand && (
+            <div className="nx-rise mb-4 flex items-center gap-3">
+              <NxLogo size={36} />
+              <p className="text-xs font-medium uppercase tracking-[0.2em] text-[var(--nx-accent)] sm:text-sm">
+                NXPayment checkout
+              </p>
+            </div>
+          )}
           <h1 className="nx-rise font-display text-4xl font-semibold tracking-tight text-[var(--nx-ink)] sm:text-5xl">
             {formatInr(payment.amountPaise)}
           </h1>
@@ -142,7 +153,7 @@ export default function CheckoutStatusPage() {
 
             {waiting && (
               <>
-                <div className="mt-6 flex justify-center rounded-xl bg-[var(--nx-mist)]/80 p-4 sm:p-6">
+                <div className="nx-rise mt-6 flex justify-center rounded-xl bg-[var(--nx-mist)]/80 p-4 sm:p-6">
                   <QRCodeSVG
                     value={payment.upiUri}
                     size={qrSize}
@@ -151,6 +162,7 @@ export default function CheckoutStatusPage() {
                     className="max-w-full"
                   />
                 </div>
+                <UpiAppButtons upiUri={payment.upiUri} />
                 <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
                   <Button asChild className="min-h-12 flex-1">
                     <a href={payment.upiUri}>Open UPI app</a>
