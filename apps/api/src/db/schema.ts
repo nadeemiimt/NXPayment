@@ -41,20 +41,22 @@ function hasColumn(database: Db, table: string, column: string): boolean {
 
 export const SCHEMA_VERSION = 6;
 
+function hasTable(database: Db, name: string): boolean {
+  return !!database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
+}
+
+/** 0 for a new file and for versions that did not record one. */
+function storedVersion(database: Db): number {
+  if (!hasTable(database, "app_meta")) return 0;
+  const meta = database.prepare("SELECT value FROM app_meta WHERE key = 'schema_version'").get() as
+    | { value: string }
+    | undefined;
+  return Number(meta?.value ?? 0);
+}
+
 /** Keep the untouched file next to the live one the first time a new schema version opens it. */
 function copyBeforeUpgrade(database: Db) {
-  const tables = new Set(
-    (database.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map(
-      (t) => t.name
-    )
-  );
-  if (!tables.has("payments")) return;
-  const meta = tables.has("app_meta")
-    ? (database.prepare("SELECT value FROM app_meta WHERE key = 'schema_version'").get() as
-        | { value: string }
-        | undefined)
-    : undefined;
-  if (Number(meta?.value ?? 0) >= SCHEMA_VERSION) return;
+  if (!hasTable(database, "payments") || storedVersion(database) >= SCHEMA_VERSION) return;
   const copy = `${config.dbPath}.before-v${SCHEMA_VERSION}`;
   if (!fs.existsSync(copy)) database.prepare("VACUUM INTO ?").run(copy);
 }
@@ -64,6 +66,7 @@ const EXAMPLE_WEBHOOK_SECRETS = ["", "dev-webhook-secret", "change-me-webhook-se
 export const isExampleWebhookSecret = (secret: string) => EXAMPLE_WEBHOOK_SECRETS.includes(secret);
 
 function migrate(database: Db) {
+  const from = storedVersion(database);
   database.exec(`
     CREATE TABLE IF NOT EXISTS merchant_config (
       id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -511,6 +514,9 @@ function migrate(database: Db) {
   const shopCount = database.prepare("SELECT COUNT(*) as c FROM shops WHERE deleted_at IS NULL").get() as {
     c: number;
   };
+  const { display_name: shopName } = database
+    .prepare("SELECT display_name FROM merchant_config WHERE id = 1")
+    .get() as { display_name: string };
   if (shopCount.c === 0) {
     const id = "shop_default";
     database
@@ -518,7 +524,18 @@ function migrate(database: Db) {
         `INSERT INTO shops (id, name, business_type, vpa_override, is_active, min_margin_percent, under_margin_mode, created_at, updated_at, deleted_at)
          VALUES (?, ?, 'retail', NULL, 1, 0, 'warn', ?, ?, NULL)`
       )
-      .run(id, config.displayName || "Main shop", now, now);
+      .run(id, shopName || "Main shop", now, now);
+  }
+
+  // Older versions named the shop in Setup but kept the first shop's starting name, which is
+  // what customers and receipts show.
+  if (from > 0 && from < 6 && shopCount.c === 1) {
+    database
+      .prepare(
+        `UPDATE shops SET name = ?, updated_at = ?
+         WHERE deleted_at IS NULL AND name IN (?, 'Merchant', 'Demo Merchant') AND name != ?`
+      )
+      .run(shopName, now, config.displayName, shopName);
   }
 
   database

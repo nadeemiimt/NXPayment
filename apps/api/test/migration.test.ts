@@ -41,6 +41,8 @@ describe("upgrading an older database", () => {
         rows.forEach((row, i) => {
           for (const [col, value] of Object.entries(row)) {
             if (col === "webhook_secret") continue;
+            // A single shop takes the name given in Setup.
+            if (table === "shops" && (col === "name" || col === "updated_at")) continue;
             assert.deepEqual(after[table]![i]![col], value, `${table}.${col}`);
           }
         });
@@ -65,6 +67,9 @@ describe("upgrading an older database", () => {
       const cookie = String(claim.headers["set-cookie"]).split(";")[0]!;
       const seen = await app.inject({ url: "/api/payments", headers: { cookie, "sec-fetch-site": "same-origin" } });
       assert.equal(seen.json().payments.length, before.payments!.length);
+
+      const shopNames = getDb().prepare("SELECT name FROM shops WHERE deleted_at IS NULL").all() as Row[];
+      if (shopNames.length === 1) assert.equal(shopNames[0]!.name, getMerchantConfig().displayName);
 
       const vpa = getMerchantConfig().primaryVpa;
       const sale = await app.inject({ method: "POST", url: "/api/payments", payload: { amountPaise: 31_337 } });

@@ -16,19 +16,6 @@ jobs:
     timeout-minutes: 30
     env:
       CI: "true"
-      E2E_API_PORT: "3847"
-      E2E_WEB_PORT: "4321"
-      NEXT_PUBLIC_API_URL: http://127.0.0.1:3847
-      # Hermetic — no real mailbox / WhatsApp / LLM
-      GMAIL_CLIENT_ID: ""
-      GMAIL_CLIENT_SECRET: ""
-      GMAIL_REFRESH_TOKEN: ""
-      WHATSAPP_TOKEN: ""
-      WHATSAPP_PHONE_NUMBER_ID: ""
-      META_ACCESS_TOKEN: ""
-      INSIGHTS_LLM_KEY: ""
-      INSIGHTS_LLM_URL: ""
-      WEBHOOK_URL: ""
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -41,6 +28,12 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Typecheck API
+        run: npm run typecheck:api
+
+      - name: Test API
+        run: npm run test:api
 
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium

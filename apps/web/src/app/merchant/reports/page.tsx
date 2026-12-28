@@ -4,27 +4,26 @@ import { useCallback, useEffect, useState } from "react";
 import {
   api,
   type ChartPoint,
-  type GstSettings,
   type ReportTotals,
 } from "@/lib/api";
-import { formatInr } from "@/lib/utils";
+import { formatInr, todayIst } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SimpleBarChart } from "@/components/simple-bar-chart";
 
 export default function ReportsPage() {
   const [period, setPeriod] = useState<"daily" | "monthly" | "financial_year">("daily");
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(todayIst);
   const [totals, setTotals] = useState<ReportTotals | null>(null);
   const [byDow, setByDow] = useState<ChartPoint[]>([]);
   const [byHour, setByHour] = useState<ChartPoint[]>([]);
   const [trend, setTrend] = useState<ChartPoint[]>([]);
-  const [gst, setGst] = useState<GstSettings | null>(null);
   const [rate, setRate] = useState("18");
   const [splitMode, setSplitMode] = useState<"cgst_sgst" | "igst">("cgst_sgst");
   const [priceMode, setPriceMode] = useState<"inclusive" | "exclusive">("inclusive");
   const [scope, setScope] = useState<"active" | "all">("active");
   const [error, setError] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const r = await api.reports({
@@ -36,14 +35,15 @@ export default function ReportsPage() {
     setByDow(r.charts.byDayOfWeek);
     setByHour(r.charts.byHour);
     setTrend(r.charts.successTrend);
-    setGst(r.gst);
     setRate(String(r.gst.ratePercent));
     setSplitMode(r.gst.splitMode);
     setPriceMode(r.gst.priceMode);
   }, [period, date, scope]);
 
   useEffect(() => {
-    load().catch((e) => setError(e.message));
+    load()
+      .then(() => setError(null))
+      .catch((e) => setError(e.message));
     const onChange = () => load().catch(() => undefined);
     window.addEventListener("nx-shop-changed", onChange);
     return () => window.removeEventListener("nx-shop-changed", onChange);
@@ -53,8 +53,8 @@ export default function ReportsPage() {
     <div>
       <h1 className="font-display text-3xl font-semibold">Reports</h1>
       <p className="mt-2 max-w-2xl text-[var(--nx-muted)]">
-        Daily / monthly / India FY (Apr–Mar) aggregates with GST snapshot. Filter one shop or org
-        roll-up across all outlets.
+        Paid sales and GST by day, month or financial year, in India time. A sale counts on the day you
+        confirmed it.
       </p>
       {error && <p className="mt-3 text-sm text-[#9B2C2C]">{error}</p>}
 
@@ -73,7 +73,7 @@ export default function ReportsPage() {
           variant={scope === "all" ? "default" : "outline"}
           onClick={() => setScope("all")}
         >
-          All shops (org)
+          All shops
         </Button>
         {(["daily", "monthly", "financial_year"] as const).map((p) => (
           <Button
@@ -90,7 +90,8 @@ export default function ReportsPage() {
           type="date"
           className="w-auto"
           value={date}
-          onChange={(e) => setDate(e.target.value)}
+          onChange={(e) => e.target.value && setDate(e.target.value)}
+          aria-label="Date"
         />
         <Button asChild size="sm" variant="secondary">
           <a
@@ -109,18 +110,18 @@ export default function ReportsPage() {
       {totals && (
         <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <Metric label="Sales" value={formatInr(totals.totalSalesPaise)} accent />
-          <Metric label="Success" value={String(totals.successCount)} />
-          <Metric label="Failed" value={String(totals.failedCount)} />
+          <Metric label="Paid" value={String(totals.successCount)} />
+          <Metric label="Rejected" value={String(totals.failedCount)} />
           <Metric label="GST collected" value={formatInr(totals.gstCollectedPaise)} />
-          <Metric label="Avg ticket" value={formatInr(totals.avgTicketPaise)} />
-          <Metric label="Expired" value={String(totals.expiredCount)} />
+          <Metric label="Average sale" value={formatInr(totals.avgTicketPaise)} />
+          <Metric label="Timed out" value={String(totals.expiredCount)} />
           <Metric label="CGST" value={formatInr(totals.cgstPaise)} />
-          <Metric label="SGST / IGST" value={formatInr(totals.sgstPaise + totals.igstPaise)} />
+          <Metric label={totals.igstPaise ? "SGST + IGST" : "SGST"} value={formatInr(totals.sgstPaise + totals.igstPaise)} />
         </div>
       )}
       {totals && (
         <p className="mt-3 text-sm text-[var(--nx-muted)]">
-          Period {totals.label} · {totals.from.slice(0, 10)} → {totals.to.slice(0, 10)}
+          Showing {totals.label}
         </p>
       )}
 
@@ -130,35 +131,44 @@ export default function ReportsPage() {
           points={byDow}
           formatValue={(n) => formatInr(n)}
         />
-        <SimpleBarChart title="Sessions by hour (UTC)" points={byHour} />
+        <SimpleBarChart title="Payments by hour (India time)" points={byHour} labelEvery={4} />
       </div>
       {trend.length > 0 && (
         <div className="mt-10">
-          <SimpleBarChart title="Success rate trend (%)" points={trend} />
+          <SimpleBarChart title="Share of payments confirmed (%)" points={trend} />
         </div>
       )}
 
       <h2 className="font-display mt-12 text-2xl">GST settings</h2>
       <form
-        className="mt-4 grid max-w-xl gap-3 sm:grid-cols-2"
+        className="mt-4 grid max-w-xl items-end gap-3 sm:grid-cols-2"
         onSubmit={async (e) => {
           e.preventDefault();
-          await api.updateGst({
-            ratePercent: Number(rate),
-            splitMode,
-            priceMode,
-          });
-          await load();
+          setMsg(null);
+          setError(null);
+          try {
+            await api.updateGst({ ratePercent: Number(rate), splitMode, priceMode });
+            await load();
+            setMsg("GST settings saved. They apply to new sales; past sales keep their tax.");
+          } catch (err) {
+            setError((err as Error).message);
+          }
         }}
       >
-        <Input
-          type="number"
-          step="0.01"
-          value={rate}
-          onChange={(e) => setRate(e.target.value)}
-          placeholder="Rate %"
-        />
+        <label className="text-sm font-medium">
+          GST rate (%)
+          <Input
+            className="mt-1.5"
+            min={0}
+            max={100}
+            type="number"
+            step="0.01"
+            value={rate}
+            onChange={(e) => setRate(e.target.value)}
+          />
+        </label>
         <select
+          aria-label="Type of GST"
           className="h-11 rounded-md border border-[var(--nx-line)] bg-white/80 px-3"
           value={splitMode}
           onChange={(e) => setSplitMode(e.target.value as "cgst_sgst" | "igst")}
@@ -167,20 +177,18 @@ export default function ReportsPage() {
           <option value="igst">IGST</option>
         </select>
         <select
+          aria-label="Prices and GST"
           className="h-11 rounded-md border border-[var(--nx-line)] bg-white/80 px-3"
           value={priceMode}
           onChange={(e) => setPriceMode(e.target.value as "inclusive" | "exclusive")}
         >
-          <option value="inclusive">Inclusive</option>
-          <option value="exclusive">Exclusive</option>
+          <option value="inclusive">My prices include GST</option>
+          <option value="exclusive">Add GST on top of my prices</option>
         </select>
-        <Button type="submit">Save GST</Button>
+        <Button type="submit" disabled={!totals}>Save GST</Button>
       </form>
-      {gst && (
-        <p className="mt-2 text-sm text-[var(--nx-muted)]">
-          FY start month {gst.fyStartMonth} (India default Apr). Tax snapshotted on Confirm.
-        </p>
-      )}
+      {msg && <p className="mt-2 text-sm text-[var(--nx-accent)]">{msg}</p>}
+      <p className="mt-2 text-sm text-[var(--nx-muted)]">Not registered for GST? Set the rate to 0.</p>
     </div>
   );
 }

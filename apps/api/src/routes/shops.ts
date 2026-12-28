@@ -145,7 +145,7 @@ export async function shopRoutes(app: FastifyInstance) {
     }
   });
 
-  app.get("/api/merchant/locations", async (req, reply) => {
+  app.get("/api/merchant/locations", STAFF, async (req, reply) => {
     const q = req.query as { shopId?: string };
     try {
       const shopId = resolveShopId(q.shopId);

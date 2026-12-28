@@ -66,7 +66,8 @@ export function getStorageSettings(): StorageSettingsDto {
     mode: r.mode === "local_only" ? "local_only" : "local_replica",
     secondaryPath: r.secondary_path,
     primaryPath: path.resolve(config.dbPath),
-    primarySizeBytes: sizeOf(config.dbPath),
+    // Recent sales sit in the -wal file until SQLite folds them in.
+    primarySizeBytes: (sizeOf(config.dbPath) ?? 0) + (sizeOf(`${config.dbPath}-wal`) ?? 0),
     secondarySizeBytes: dest ? sizeOf(dest) : null,
     dailyCopies: dest ? dailyCopies(dest) : [],
     lastBackupAt: r.last_backup_at,

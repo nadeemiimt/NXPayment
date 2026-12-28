@@ -3,20 +3,23 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
+import { api } from "@/lib/api";
+import { useRole } from "@/components/auth-gate";
 import { ShopSwitcher } from "@/components/shop-switcher";
 
 const links = [
-  { href: "/merchant", label: "Home" },
-  { href: "/merchant/pending", label: "Confirm" },
-  { href: "/merchant/payments", label: "Payments" },
+  { href: "/merchant", label: "Home", staff: true },
+  { href: "/merchant/pending", label: "Confirm", staff: true },
+  { href: "/merchant/payments", label: "Payments", staff: true },
+  { href: "/merchant/inventory", label: "Inventory", staff: true },
+  { href: "/merchant/loyalty", label: "Loyalty", staff: true },
   { href: "/merchant/reports", label: "Reports" },
   { href: "/merchant/insights", label: "Insights" },
-  { href: "/merchant/inventory", label: "Inventory" },
-  { href: "/merchant/loyalty", label: "Loyalty" },
-  { href: "/merchant/shops", label: "Shops" },
-  { href: "/merchant/storage", label: "Storage" },
-  { href: "/merchant/receipts", label: "Receipts" },
   { href: "/merchant/tally", label: "Tally" },
+  { href: "/merchant/shops", label: "Shops" },
+  { href: "/merchant/receipts", label: "Receipts" },
+  { href: "/merchant/storage", label: "Backup" },
+  { href: "/merchant/devices", label: "Devices" },
   { href: "/merchant/onboarding", label: "Setup" },
 ];
 
@@ -27,9 +30,10 @@ function NavLinks({
   pathname: string;
   className?: string;
 }) {
+  const role = useRole();
   return (
     <div className={className}>
-      {links.map((l) => {
+      {links.filter((l) => l.staff || role === "owner").map((l) => {
         const active =
           l.href === "/merchant"
             ? pathname === "/merchant"
@@ -81,8 +85,15 @@ export function MerchantNav() {
             <NavLinks pathname={pathname} className="contents" />
           </nav>
         </details>
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-3">
           <ShopSwitcher />
+          <button
+            type="button"
+            className="nx-tap rounded-md px-2 text-sm text-[var(--nx-muted)] underline"
+            onClick={() => api.logout().finally(() => window.location.assign("/merchant"))}
+          >
+            Log out
+          </button>
         </div>
       </div>
 

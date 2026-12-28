@@ -1,5 +1,3 @@
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:3847";
-
 export type PaymentStatus =
   | "INITIATED"
   | "ACTIVE"
@@ -15,10 +13,10 @@ export type BusinessType =
   | "pharmacy"
   | "mall_kiosk"
   | "supermarket";
-export type StorageMode = "local_only" | "local_replica" | "hybrid" | "online_primary";
+export type StorageMode = "local_only" | "local_replica";
 export type SaleMode = "unit" | "weight";
 export type WeightUnit = "kg" | "g" | "L" | "ml";
-export type StaffRole = "owner" | "cashier";
+export type Role = "owner" | "cashier";
 
 export interface Payment {
   id: string;
@@ -39,35 +37,44 @@ export interface Payment {
 
 export interface MerchantConfig {
   primaryVpa: string;
-  secondaryVpa: string | null;
   displayName: string;
   brandName: string;
-  accentColor: string;
-  logoUrl: string | null;
   webhookUrl: string | null;
+  webhookSecretIsExample: boolean;
+  /** False while the install still has the example UPI ID. */
+  upiIdReady: boolean;
   paymentTtlMs: number;
   updatedAt: string;
 }
 
-export interface ProviderSettings {
-  upiEnabled: boolean;
-  cardsEnabled: boolean;
-  otherEnabled: boolean;
-  primaryProvider: string;
-  backupProvider: string | null;
-  agentsEnabled: boolean;
-  updatedAt: string;
-  summary: {
-    primaryLabel: string;
-    backupLabel: string | null;
-    cardsComingSoon: boolean;
-  };
-  providers: Array<{
-    id: string;
-    label: string;
-    category: string;
-    configured: boolean;
-  }>;
+export interface CheckoutConfig {
+  shopName: string;
+  brandName: string;
+  receivingVpa: string;
+  ready: boolean;
+}
+
+export interface AuthStatus {
+  claimed: boolean;
+  role: Role | null;
+  canClaim: boolean;
+  needsSetupCode: boolean;
+}
+
+export interface Device {
+  id: string;
+  role: Role;
+  label: string;
+  createdAt: string;
+  lastSeenAt: string;
+  current: boolean;
+}
+
+export interface NetworkStatus {
+  enabled: boolean;
+  running: boolean;
+  port: number;
+  urls: string[];
 }
 
 export interface AgentKeyPublic {
@@ -118,17 +125,6 @@ export interface PendingAssistRow {
   assist: ConfirmAssist;
 }
 
-export interface MarginCheck {
-  action: "allow" | "warn" | "block";
-  sellPaise: number;
-  costPaise: number;
-  profitPaise: number;
-  marginPercent: number | null;
-  belowCost: boolean;
-  underMinMargin: boolean;
-  message: string | null;
-}
-
 export interface NextBestOffer {
   id: string;
   customerId: string;
@@ -137,7 +133,6 @@ export interface NextBestOffer {
   pointsBonus: number;
   title: string;
   reason: string;
-  source: "heuristic";
 }
 
 export interface Location {
@@ -201,28 +196,14 @@ export interface InventoryPage {
 export interface StorageSettings {
   mode: StorageMode;
   secondaryPath: string | null;
-  onlinePrimaryEnabled: boolean;
-  onlineConnectionConfigured: boolean;
-  onlinePrimaryStatus: string;
   primaryPath: string;
-  primaryExists: boolean;
   primarySizeBytes: number | null;
-  secondaryExists?: boolean;
-  secondarySizeBytes?: number | null;
+  secondarySizeBytes: number | null;
+  dailyCopies: string[];
   lastBackupAt: string | null;
   lastBackupError: string | null;
-  backupIntervalMs?: number;
+  backupIntervalMs: number;
   updatedAt: string;
-  sliceNote: string | null;
-  conflictPolicy?: string;
-}
-
-export interface StaffSettings {
-  role: StaffRole;
-  updatedAt: string;
-  canEditStorageSecrets: boolean;
-  canManageShops: boolean;
-  canSellAndConfirm: boolean;
 }
 
 export interface LoyaltyRules {
@@ -257,7 +238,7 @@ export interface LoyaltyNudge {
   reason: string;
   customerId: string;
   phone: string;
-  encourageAction: { type: string; message: string };
+  message: string;
 }
 
 export interface GstSettings {
@@ -313,7 +294,7 @@ export interface DisplayState {
   shopName: string | null;
   status: "idle" | "waiting" | "paid" | "expired" | "failed";
   amountPaise: number | null;
-  payment: Payment | null;
+  payment: { upiUri: string } | null;
   updatedAt: string;
 }
 
@@ -327,61 +308,91 @@ export interface Insights {
     kind: "focus" | "deprioritize";
     title: string;
     reason: string;
-    source: "heuristic" | "llm";
   }>;
-  llmEnabled: boolean;
-  llmUsed: boolean;
-  note: string;
 }
 
+export type ApiError = Error & { status: number; code: string; body: Record<string, unknown> };
+
+/** Sent when the login has ended, so the merchant pages can show the login screen again. */
+export const LOGIN_REQUIRED = "nx-login-required";
+
+const FIELD_NAMES: Record<string, string> = {
+  primaryVpa: "UPI ID",
+  vpaOverride: "UPI ID",
+  displayName: "shop name",
+  brandName: "brand name",
+  webhookUrl: "webhook address",
+  amountPaise: "amount",
+  unitPricePaise: "selling price",
+  bulkQty: "quantity bought",
+  bulkCostPaise: "cost",
+  qty: "stock",
+  qtyDisplay: "stock",
+  expiryDate: "expiry date",
+  minMarginPercent: "minimum margin",
+  ratePercent: "GST rate",
+};
+
+function errorMessage(data: Record<string, unknown>, status: number): string {
+  if (typeof data.message === "string") return data.message;
+  const fields = Object.keys(
+    (data.details as { fieldErrors?: Record<string, unknown> } | undefined)?.fieldErrors ?? {}
+  );
+  if (fields.length) return `Check the ${fields.map((f) => FIELD_NAMES[f] ?? f).join(", ")}.`;
+  return status >= 500 ? "NXPayment is not answering. Is it running?" : `Something went wrong (${status}).`;
+}
+
+/** Calls go to the same address as the page; Next.js passes `/api` on to the API. */
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_URL}${path}`, {
+  const res = await fetch(path, {
     ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
+    headers: init?.body ? { "Content-Type": "application/json" } : undefined,
     cache: "no-store",
+    signal: AbortSignal.timeout(20_000),
+  }).catch(() => {
+    throw new Error("Could not reach NXPayment. Check that it is running.");
   });
-  const contentType = res.headers.get("content-type") ?? "";
-  if (contentType.includes("text/csv")) {
-    const text = await res.text();
-    if (!res.ok) throw new Error(text || `HTTP ${res.status}`);
-    return text as T;
-  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const err = new Error(data.message ?? data.error ?? `HTTP ${res.status}`) as Error & {
-      status: number;
-      body: unknown;
-    };
-    err.status = res.status;
-    err.body = data;
-    throw err;
+    if (data.error === "login_required") window.dispatchEvent(new Event(LOGIN_REQUIRED));
+    throw Object.assign(new Error(errorMessage(data, res.status)), {
+      status: res.status,
+      code: data.error,
+      body: data,
+    }) as ApiError;
   }
   return data as T;
 }
 
+const post = <T>(path: string, body?: unknown) =>
+  request<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
+const put = <T>(path: string, body: unknown) =>
+  request<T>(path, { method: "PUT", body: JSON.stringify(body) });
+
 export const api = {
+  authStatus: () => request<AuthStatus>("/api/auth/status"),
+  claim: (body: { password: string; setupCode?: string }) => post<{ role: Role }>("/api/auth/claim", body),
+  login: (secret: string) => post<{ role: Role }>("/api/auth/login", { secret }),
+  logout: () => post<{ ok: boolean }>("/api/auth/logout"),
+  createPairCode: (role: Role) => post<{ code: string; expiresAt: string }>("/api/auth/pair", { role }),
+  claimPairCode: (code: string) => post<{ role: Role }>("/api/auth/pair/claim", { code }),
+  listDevices: () => request<{ devices: Device[]; hasCashierPin: boolean }>("/api/auth/devices"),
+  removeDevice: (id: string) => request<{ ok: boolean }>(`/api/auth/devices/${id}`, { method: "DELETE" }),
+  changePassword: (current: string, next: string) =>
+    put<{ ok: boolean }>("/api/auth/owner-password", { current, next }),
+  setCashierPin: (pin: string | null) => put<{ hasCashierPin: boolean }>("/api/auth/cashier-pin", { pin }),
+  getNetwork: () => request<{ network: NetworkStatus }>("/api/network"),
+  setNetwork: (enabled: boolean) => put<{ network: NetworkStatus }>("/api/network", { enabled }),
+
+  checkoutConfig: () => request<CheckoutConfig>("/api/checkout/config"),
   getConfig: () => request<{ config: MerchantConfig }>("/api/merchant/config"),
   updateConfig: (body: Partial<MerchantConfig>) =>
     request<{ config: MerchantConfig }>("/api/merchant/config", {
       method: "PUT",
       body: JSON.stringify(body),
     }),
-  getProviders: () => request<{ providers: ProviderSettings }>("/api/merchant/providers"),
-  updateProviders: (body: {
-    upiEnabled?: boolean;
-    cardsEnabled?: boolean;
-    otherEnabled?: boolean;
-    primaryProvider?: string;
-    backupProvider?: string | null;
-    agentsEnabled?: boolean;
-  }) =>
-    request<{ providers: ProviderSettings }>("/api/merchant/providers", {
-      method: "PUT",
-      body: JSON.stringify(body),
-    }),
+  setAgentsEnabled: (agentsEnabled: boolean) =>
+    put<{ providers: { agentsEnabled: boolean } }>("/api/merchant/providers", { agentsEnabled }),
   getAgents: () =>
     request<{
       agentsEnabled: boolean;
@@ -429,8 +440,6 @@ export const api = {
   pendingAssist: () =>
     request<{
       payments: PendingAssistRow[];
-      llmUsed: boolean;
-      note: string;
     }>("/api/payments/pending/assist"),
   recordObservedCredit: (body: {
     amountPaise: number;
@@ -441,12 +450,12 @@ export const api = {
   }) =>
     request<{
       credit: { id: string; amountPaise: number; observedAt: string; utr: string | null };
-      assist: { payments: PendingAssistRow[]; note: string };
+      assist: { payments: PendingAssistRow[] };
     }>("/api/payments/observed-credits", {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  confirm: (id: string, body?: { creditId?: string }) =>
+  confirm: (id: string, body?: { creditId?: string; late?: boolean }) =>
     request<{ payment: Payment }>(`/api/payments/${id}/confirm`, {
       method: "POST",
       body: JSON.stringify(body ?? {}),
@@ -456,27 +465,18 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ reason }),
     }),
+  cancel: (id: string) => post<{ payment: Payment }>(`/api/payments/${id}/cancel`),
   tally: (shopId?: string | null) =>
     request<{ tally: Tally }>(
       `/api/reports/tally${shopId ? `?shopId=${encodeURIComponent(shopId)}` : ""}`
     ),
-  webhooks: () =>
-    request<{
-      deliveries: Array<{
-        id: string;
-        paymentId: string;
-        event: string;
-        status: string;
-        createdAt: string;
-      }>;
-    }>("/api/merchant/webhooks"),
+  getWebhookSecret: () => request<{ secret: string }>("/api/merchant/webhook-secret"),
+  rotateWebhookSecret: () => post<{ secret: string }>("/api/merchant/webhook-secret/rotate"),
 
   getStorage: () => request<{ storage: StorageSettings }>("/api/merchant/storage"),
   updateStorage: (body: {
     mode?: StorageMode;
     secondaryPath?: string | null;
-    onlinePrimaryEnabled?: boolean;
-    onlineConnectionString?: string | null;
   }) =>
     request<{ storage: StorageSettings }>("/api/merchant/storage", {
       method: "PUT",
@@ -582,23 +582,12 @@ export const api = {
       customerId?: string;
       pointsToRedeem?: number;
       acceptMarginWarning?: boolean;
+      idempotencyKey?: string;
     }
   ) =>
-    request<{
-      payment: Payment;
-      line: { label: string; amountPaise: number; saleMode: string };
-      item: InventoryItem;
-      loyalty: unknown;
-      margin: MarginCheck;
-    }>(`/api/merchant/inventory/${id}/quick-sale`, {
+    request<{ payment: Payment; discountPaise: number; pointsRedeemed: number }>(`/api/merchant/inventory/${id}/quick-sale`, {
       method: "POST",
       body: JSON.stringify(body),
-    }),
-  getStaff: () => request<{ staff: StaffSettings }>("/api/merchant/staff"),
-  setStaff: (role: StaffRole) =>
-    request<{ staff: StaffSettings }>("/api/merchant/staff", {
-      method: "PUT",
-      body: JSON.stringify({ role }),
     }),
   getLoyaltyRules: () => request<{ rules: LoyaltyRules }>("/api/merchant/loyalty/rules"),
   updateLoyaltyRules: (body: Partial<LoyaltyRules>) =>
@@ -621,45 +610,16 @@ export const api = {
       rules: LoyaltyRules;
       nextBestOffer: NextBestOffer | null;
     }>(`/api/merchant/loyalty/customers/by-phone/${encodeURIComponent(phone)}`),
-  getNextBestOffer: (customerId: string) =>
-    request<{ offer: NextBestOffer }>(
-      `/api/merchant/loyalty/customers/${customerId}/next-offer`
+  getLoyaltyCustomer: (id: string) =>
+    request<{ customer: LoyaltyCustomer; nextBestOffer: NextBestOffer | null }>(
+      `/api/merchant/loyalty/customers/${id}`
     ),
-  acceptLoyaltyOffer: (
-    customerId: string,
-    body: {
-      offerId: string;
-      kind: "discount_paise" | "points_bonus";
-      discountPaise?: number;
-      pointsBonus?: number;
-      paymentId?: string;
-      amountPaise?: number;
-    }
-  ) =>
-    request<{
-      result: {
-        customer: LoyaltyCustomer;
-        offer: NextBestOffer;
-        applied: {
-          pointsAdded: number;
-          discountPaise: number;
-          payablePaise: number | null;
-        };
-      };
-    }>(`/api/merchant/loyalty/customers/${customerId}/accept-offer`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
+  acceptLoyaltyOffer: (customerId: string, offerId: string) =>
+    post<{ result: { customer: LoyaltyCustomer; offer: NextBestOffer; pointsAdded: number } }>(
+      `/api/merchant/loyalty/customers/${customerId}/accept-offer`,
+      { offerId }
+    ),
   loyaltyNudges: () => request<{ nudges: LoyaltyNudge[] }>("/api/merchant/loyalty/nudges"),
-  loyaltyEncourage: (body: {
-    customerId: string;
-    channel: "note" | "whatsapp_stub";
-    message: string;
-  }) =>
-    request<{ ok: boolean; stub?: boolean; message: string; note: string }>(
-      "/api/merchant/loyalty/encourage",
-      { method: "POST", body: JSON.stringify(body) }
-    ),
 
   getGst: () => request<{ gst: GstSettings }>("/api/merchant/gst-settings"),
   updateGst: (body: Partial<GstSettings>) =>
@@ -695,7 +655,7 @@ export const api = {
     if (q.period) params.set("period", q.period);
     if (q.date) params.set("date", q.date);
     if (q.shopId) params.set("shopId", q.shopId);
-    return `${API_URL}/api/merchant/reports/csv?${params}`;
+    return `/api/merchant/reports/csv?${params}`;
   },
 
   insights: (shopId?: string | null) =>
@@ -710,6 +670,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body ?? {}),
     }),
+  deleteDisplaySession: (code: string) =>
+    request<{ ok: boolean }>(`/api/merchant/display-sessions/${encodeURIComponent(code)}`, { method: "DELETE" }),
   getDisplay: (code: string) =>
     request<{ display: DisplayState }>(`/api/display/${encodeURIComponent(code)}`),
 
@@ -723,12 +685,7 @@ export const api = {
   getReceipt: (paymentId: string) =>
     request<{ receipt: Receipt }>(`/api/merchant/payments/${paymentId}/receipt`),
   escposDownloadUrl: (paymentId: string) =>
-    `${API_URL}/api/merchant/payments/${paymentId}/receipt.escpos`,
-  bridgePrint: (paymentId: string) =>
-    request<{
-      bridge: { ok: false; status: string; message: string };
-      receipt: Receipt;
-    }>(`/api/merchant/payments/${paymentId}/receipt/bridge-print`, { method: "POST" }),
+    `/api/merchant/payments/${paymentId}/receipt.escpos`,
 };
 
 export interface ReceiptSettings {
@@ -737,7 +694,6 @@ export interface ReceiptSettings {
   footerText: string | null;
   thankYouText: string | null;
   updatedAt: string;
-  printBridge: { status: string; note: string };
 }
 
 export interface Receipt {
@@ -752,6 +708,7 @@ export interface Receipt {
   merchantOrderId: string | null;
   receivingVpa: string;
   utr: string | null;
+  discountPaise: number;
   upiRef: string | null;
   gst: {
     ratePercent: number | null;
@@ -766,7 +723,4 @@ export interface Receipt {
   thankYouText: string | null;
   paperWidthMm: 58 | 80;
   textLines: string[];
-  printBridge: { status: string; note: string };
 }
-
-export { API_URL };
