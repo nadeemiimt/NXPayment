@@ -88,7 +88,7 @@ export default function PaymentsPage() {
                 </td>
               </tr>
             ))}
-            {payments.length === 0 && (
+            {payments.length === 0 && !error && (
               <tr>
                 <td colSpan={5} className="px-4 py-10 text-center text-[var(--nx-muted)]">
                   No payments yet.

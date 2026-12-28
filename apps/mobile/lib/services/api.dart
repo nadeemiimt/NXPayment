@@ -1,52 +1,114 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../models/payment.dart';
 
-class NxApi {
-  NxApi({required this.baseUrl});
+/// The login ended: a new password, or the owner logged this phone out.
+class LoggedOut implements Exception {
+  @override
+  String toString() => 'Please log in again.';
+}
+
+class ApiFailure implements Exception {
+  ApiFailure(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+class NxSession {
+  const NxSession({required this.baseUrl, required this.token, required this.role});
 
   final String baseUrl;
+  final String token;
+  final String role;
 
-  Uri _u(String path) => Uri.parse('$baseUrl$path');
+  bool get isOwner => role == 'owner';
+}
+
+class NxApi {
+  NxApi(this.session, {http.Client? client}) : _client = client ?? http.Client();
+
+  static const _timeout = Duration(seconds: 15);
+
+  final NxSession session;
+  final http.Client _client;
+
+  /// Swaps the owner password or cashier PIN for a login that the owner can end from Devices.
+  static Future<NxSession> login(String baseUrl, String secret, {http.Client? client}) async {
+    final body = await _send(
+      (client ?? http.Client()).post(
+        Uri.parse('$baseUrl/api/auth/login'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'secret': secret, 'client': 'app'}),
+      ),
+      loggingIn: true,
+    );
+    return NxSession(baseUrl: baseUrl, token: body['token'] as String, role: body['role'] as String);
+  }
 
   Future<List<Payment>> pending() async {
-    final res = await http.get(_u('/api/payments/pending'));
-    _ensureOk(res);
-    final body = jsonDecode(res.body) as Map<String, dynamic>;
-    final list = body['payments'] as List<dynamic>;
-    return list
+    final body = await _get('/api/payments/pending');
+    return (body['payments'] as List<dynamic>)
         .map((e) => Payment.fromJson(e as Map<String, dynamic>))
         .toList();
   }
 
-  Future<Payment> confirm(String id) async {
-    final res = await http.post(_u('/api/payments/$id/confirm'));
-    _ensureOk(res);
-    final body = jsonDecode(res.body) as Map<String, dynamic>;
-    return Payment.fromJson(body['payment'] as Map<String, dynamic>);
-  }
+  Future<Payment> confirm(String id) => _close(id, 'confirm', {});
 
-  Future<Payment> reject(String id) async {
-    final res = await http.post(
-      _u('/api/payments/$id/reject'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'reason': 'Rejected from Flutter merchant app'}),
-    );
-    _ensureOk(res);
-    final body = jsonDecode(res.body) as Map<String, dynamic>;
-    return Payment.fromJson(body['payment'] as Map<String, dynamic>);
-  }
+  Future<Payment> reject(String id) =>
+      _close(id, 'reject', {'reason': 'Rejected from Flutter merchant app'});
 
   Future<Tally> tally() async {
-    final res = await http.get(_u('/api/reports/tally'));
-    _ensureOk(res);
-    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    final body = await _get('/api/reports/tally');
     return Tally.fromJson(body['tally'] as Map<String, dynamic>);
   }
 
-  void _ensureOk(http.Response res) {
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw Exception('API ${res.statusCode}: ${res.body}');
+  Future<void> logout() => _post('/api/auth/logout', {});
+
+  Future<Payment> _close(String id, String action, Map<String, dynamic> data) async {
+    final body = await _post('/api/payments/$id/$action', data);
+    return Payment.fromJson(body['payment'] as Map<String, dynamic>);
+  }
+
+  Map<String, String> get _auth => {'Authorization': 'Bearer ${session.token}'};
+
+  Future<Map<String, dynamic>> _get(String path) =>
+      _send(_client.get(Uri.parse('${session.baseUrl}$path'), headers: _auth));
+
+  Future<Map<String, dynamic>> _post(String path, Map<String, dynamic> data) => _send(
+        _client.post(
+          Uri.parse('${session.baseUrl}$path'),
+          headers: {..._auth, 'Content-Type': 'application/json'},
+          body: jsonEncode(data),
+        ),
+      );
+
+  static Future<Map<String, dynamic>> _send(
+    Future<http.Response> request, {
+    bool loggingIn = false,
+  }) async {
+    final http.Response res;
+    try {
+      res = await request.timeout(_timeout);
+    } on Exception {
+      throw ApiFailure('Could not reach the shop computer. Check the address and the Wi-Fi.');
     }
+    Map<String, dynamic> body = {};
+    try {
+      body = jsonDecode(res.body) as Map<String, dynamic>;
+    } on Object {
+      // An error page instead of JSON; the status below decides what to say.
+    }
+    if (res.statusCode == 401 && !loggingIn) throw LoggedOut();
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw ApiFailure(body['message'] as String? ?? 'That did not work (error ${res.statusCode}).');
+    }
+    if (loggingIn && body['token'] is! String) {
+      throw ApiFailure('This address does not answer like NXPayment.');
+    }
+    return body;
   }
 }

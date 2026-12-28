@@ -3,9 +3,10 @@ import '../models/payment.dart';
 import '../services/api.dart';
 
 class TallyScreen extends StatefulWidget {
-  const TallyScreen({super.key, required this.api});
+  const TallyScreen({super.key, required this.api, required this.onLoggedOut});
 
   final NxApi api;
+  final VoidCallback onLoggedOut;
 
   @override
   State<TallyScreen> createState() => _TallyScreenState();
@@ -24,12 +25,15 @@ class _TallyScreenState extends State<TallyScreen> {
   Future<void> _load() async {
     try {
       final t = await widget.api.tally();
+      if (!mounted) return;
       setState(() {
         _tally = t;
         _error = null;
       });
-    } catch (e) {
-      setState(() => _error = e.toString());
+    } on LoggedOut {
+      widget.onLoggedOut();
+    } on Object catch (e) {
+      if (mounted) setState(() => _error = e.toString());
     }
   }
 
@@ -45,8 +49,8 @@ class _TallyScreenState extends State<TallyScreen> {
             if (_error != null)
               Text(_error!, style: const TextStyle(color: Color(0xFF9B2C2C))),
             if (_tally != null) ...[
-              _row('Success', '${_tally!.successCount}'),
-              _row('Failed', '${_tally!.failedCount}'),
+              _row('Paid', '${_tally!.successCount}'),
+              _row('Rejected', '${_tally!.failedCount}'),
               _row(
                 'Total sales',
                 '₹${(_tally!.totalSalesPaise / 100).toStringAsFixed(2)}',

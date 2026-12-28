@@ -456,7 +456,7 @@ export default function InventoryPage() {
             ))}
           </tbody>
         </table>
-        {items.length === 0 && (
+        {items.length === 0 && !error && (
           <p className="mt-4 text-sm text-[var(--nx-muted)]">{search ? "No item matches your search." : "No items yet for this shop."}</p>
         )}
       </div>

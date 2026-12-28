@@ -170,7 +170,7 @@ export default function LoyaltyPage() {
             </p>
           </li>
         ))}
-        {customers.length === 0 && <p className="text-[var(--nx-muted)]">No loyalty customers yet.</p>}
+        {customers.length === 0 && !error && <p className="text-[var(--nx-muted)]">No loyalty customers yet.</p>}
       </ul>
 
       {owner && nudges.length > 0 && (

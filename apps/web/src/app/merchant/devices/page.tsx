@@ -20,6 +20,7 @@ export default function DevicesPage() {
   const [displays, setDisplays] = useState<DisplaySession[]>([]);
   const [hasPin, setHasPin] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [offline, setOffline] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [qr, setQr] = useState<{ title: string; url: string; note: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -31,7 +32,14 @@ export default function DevicesPage() {
     setHasPin(d.hasCashierPin);
     setDisplays(s.sessions);
   }, []);
-  usePoll(load, 5000);
+  usePoll(
+    () =>
+      load().then(
+        () => setOffline(null),
+        (e) => setOffline((e as Error).message)
+      ),
+    5000
+  );
 
   async function run(task: () => Promise<unknown>, done?: string) {
     setBusy(true);
@@ -77,7 +85,7 @@ export default function DevicesPage() {
       <p className="mt-2 max-w-2xl text-[var(--nx-muted)]">
         Connect phones and a counter display, and decide who can log in.
       </p>
-      {error && <p className="mt-3 text-sm text-[#9B2C2C]">{error}</p>}
+      {(error ?? offline) && <p className="mt-3 text-sm text-[#9B2C2C]">{error ?? offline}</p>}
       {msg && <p className="mt-3 text-sm text-[var(--nx-accent)]">{msg}</p>}
 
       <section className="mt-8 max-w-2xl rounded-2xl border border-[var(--nx-line)] bg-white/70 p-5">
