@@ -12,7 +12,13 @@ export function isLoopbackHost(host: string): boolean {
   return LOOPBACK.has(host.replace(/^\[|\]$/g, "").toLowerCase());
 }
 
-const webPort = Number(process.env.WEB_PORT ?? 4321);
+/** An empty or unreadable value means the default. As 0 or NaN it would end every payment at once, or stop all sales. */
+export function numberSetting(value: string | undefined, fallback: number): number {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+const webPort = numberSetting(process.env.WEB_PORT, 4321);
 
 /** Origins the app itself is served from. `CORS_ORIGIN=*` from older .env files is ignored on purpose. */
 function ownOrigins(): string[] {
@@ -29,14 +35,14 @@ function ownOrigins(): string[] {
 export const PLACEHOLDER_VPA = "merchant@upi";
 
 export const config = {
-  port: Number(process.env.API_PORT ?? 3847),
+  port: numberSetting(process.env.API_PORT, 3847),
   /**
    * Loopback unless the deployment isolates the port itself (Docker sets NX_BIND_HOST).
    * API_HOST is not read: older installs copied API_HOST=0.0.0.0 from .env.example.
    */
   host: process.env.NX_BIND_HOST || "127.0.0.1",
   /** Port phones and displays use once the owner turns on network access. */
-  lanPort: Number(process.env.LAN_PORT ?? 4380),
+  lanPort: numberSetting(process.env.LAN_PORT, 4380),
   /** Address to show for network devices when it cannot be detected (Docker). */
   lanHost: process.env.LAN_HOST ?? "",
   webInternalUrl: process.env.WEB_INTERNAL_URL ?? `http://127.0.0.1:${webPort}`,
@@ -44,18 +50,18 @@ export const config = {
   dbPath: process.env.DB_PATH ?? path.join(process.cwd(), "../../data/nxpayment.sqlite"),
   webhookSecret: process.env.WEBHOOK_SECRET ?? "",
   webhookUrl: process.env.WEBHOOK_URL ?? "",
-  webhookTimeoutMs: Number(process.env.WEBHOOK_TIMEOUT_MS ?? 10_000),
+  webhookTimeoutMs: numberSetting(process.env.WEBHOOK_TIMEOUT_MS, 10_000),
   primaryVpa: process.env.PRIMARY_VPA || PLACEHOLDER_VPA,
   secondaryVpa: process.env.SECONDARY_VPA ?? "",
   displayName: process.env.MERCHANT_DISPLAY_NAME || "Merchant",
   brandName: process.env.BRAND_NAME || "NXPayment",
   accentColor: process.env.ACCENT_COLOR ?? "#0B6E4F",
   logoUrl: process.env.LOGO_URL ?? "",
-  paymentTtlMs: Number(process.env.PAYMENT_TTL_MS ?? 5 * 60 * 1000),
-  expirePollMs: Number(process.env.EXPIRE_POLL_MS ?? 5000),
-  circuitFailureThreshold: Number(process.env.CIRCUIT_FAILURE_THRESHOLD ?? 5),
-  circuitResetMs: Number(process.env.CIRCUIT_RESET_MS ?? 30_000),
-  storageBackupIntervalMs: Number(process.env.STORAGE_BACKUP_INTERVAL_MS ?? 5 * 60 * 1000),
+  paymentTtlMs: numberSetting(process.env.PAYMENT_TTL_MS, 5 * 60 * 1000),
+  expirePollMs: numberSetting(process.env.EXPIRE_POLL_MS, 5000),
+  circuitFailureThreshold: numberSetting(process.env.CIRCUIT_FAILURE_THRESHOLD, 5),
+  circuitResetMs: numberSetting(process.env.CIRCUIT_RESET_MS, 30_000),
+  storageBackupIntervalMs: numberSetting(process.env.STORAGE_BACKUP_INTERVAL_MS, 5 * 60 * 1000),
   /** Present only so a database encrypted with the old ADMIN_TOKEN can be read once, then re-saved. */
   legacyAdminToken: process.env.ADMIN_TOKEN ?? "",
   /** Optional. When empty, a key file is created next to the database. */

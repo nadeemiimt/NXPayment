@@ -81,7 +81,11 @@ describe("upgrading an older database", () => {
         payload: { amountPaise: 31_337, confirmDuplicate: true },
       });
       if (vpa === "merchant@upi") assert.equal(sale.json().error, "upi_id_missing");
-      else assert.equal(sale.json().payment.receivingName, getActiveShop()!.name);
+      else {
+        const { payment } = sale.json();
+        assert.equal(payment.receivingName, getActiveShop()!.name);
+        assert.equal(Date.parse(payment.expiresAt) - Date.parse(payment.createdAt), 5 * 60_000);
+      }
       await app.close();
 
       resetDbForTests(dbPath);

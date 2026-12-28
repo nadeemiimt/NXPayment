@@ -20,6 +20,15 @@ export function parseRupees(raw: string): number | null {
   return paise > 0 ? paise : null;
 }
 
+/** Time left as 4:59, or 1:04:59 when it is an hour or more. */
+export function formatCountdown(ms: number): string {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  const two = (n: number) => String(n).padStart(2, "0");
+  const minutes = Math.floor(s / 60);
+  if (minutes < 60) return `${minutes}:${two(s % 60)}`;
+  return `${Math.floor(minutes / 60)}:${two(minutes % 60)}:${two(s % 60)}`;
+}
+
 const IST = { timeZone: "Asia/Kolkata" } as const;
 
 export const formatDateTime = (iso: string) =>

@@ -8,9 +8,9 @@ import { SiteHeader } from "@/components/site-header";
 import { NxAtmosphere } from "@/components/nx-atmosphere";
 import { NxLogo } from "@/components/nx-logo";
 import { Button } from "@/components/ui/button";
-import { api, type ApiError, type Payment, type PaymentStatus } from "@/lib/api";
+import { api, serverNow, type ApiError, type Payment, type PaymentStatus } from "@/lib/api";
 import { usePoll } from "@/lib/use-poll";
-import { copyText, formatDateTime, formatInr } from "@/lib/utils";
+import { copyText, formatCountdown, formatDateTime, formatInr } from "@/lib/utils";
 import { UpiAppButtons } from "@/components/upi-app-buttons";
 import type { CheckoutConfig } from "@/lib/api";
 
@@ -55,7 +55,7 @@ export default function CheckoutStatusPage() {
   const [payment, setPayment] = useState<Payment | null>(null);
   const [config, setConfig] = useState<CheckoutConfig | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(serverNow);
   const [qrSize, setQrSize] = useState(220);
 
   useEffect(() => {
@@ -77,6 +77,7 @@ export default function CheckoutStatusPage() {
       try {
         const { payment: p } = await api.getPayment(params.id);
         setPayment(p);
+        setNow(serverNow());
         setError(null);
         return TERMINAL.includes(p.status);
       } catch (err) {
@@ -91,7 +92,7 @@ export default function CheckoutStatusPage() {
   const finished = !!payment && TERMINAL.includes(payment.status);
   useEffect(() => {
     if (finished) return;
-    const clock = setInterval(() => setNow(Date.now()), 1000);
+    const clock = setInterval(() => setNow(serverNow()), 1000);
     return () => clearInterval(clock);
   }, [finished]);
 
@@ -188,7 +189,7 @@ export default function CheckoutStatusPage() {
                   Waiting for merchant to confirm this amount
                 </div>
                 <p className="mt-2 text-xs text-[var(--nx-muted)]">
-                  Session expires in {Math.ceil(remainingMs / 1000)}s
+                  Open for {formatCountdown(remainingMs)}
                 </p>
               </>
             )}
