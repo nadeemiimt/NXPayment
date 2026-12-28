@@ -5,11 +5,18 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import http from "node:http";
-import { fileURLToPath } from "node:url";
 
 export const GOOGLE_CLIENT = { id: "1234567890-mock.apps.googleusercontent.com", secret: "mock-google-secret" };
 export const WHATSAPP = { token: "mock-whatsapp-token", phoneId: "109876543210" };
 export const MAILBOX = "shop@example.com";
+
+/** Points the API at a mock running at `base`. */
+export const mockEnv = (base) => ({
+  GOOGLE_AUTH_URL: `${base}/google/auth`,
+  GOOGLE_TOKEN_URL: `${base}/google/token`,
+  GMAIL_API_URL: `${base}/gmail`,
+  META_GRAPH_URL: `${base}/meta`,
+});
 
 const b64 = (s) => Buffer.from(s, "utf8").toString("base64url");
 
@@ -52,6 +59,7 @@ export function startMockProviders(port = 0) {
     if (path === "/_test/mail") return addMail(JSON.parse(raw)), json(200, {});
     if (path === "/_test/end-access") return refreshTokens.clear(), accessTokens.clear(), json(200, {});
     if (path === "/_test/sent") return json(200, sent);
+    if (path === "/_test/health") return json(200, {});
 
     if (path === "/google/auth") {
       const q = Object.fromEntries(url.searchParams);
@@ -118,18 +126,13 @@ export function startMockProviders(port = 0) {
         sent,
         endAccess: () => (refreshTokens.clear(), accessTokens.clear()),
         close: () => new Promise((done) => server.close(done)),
-        env: {
-          GOOGLE_AUTH_URL: `${base}/google/auth`,
-          GOOGLE_TOKEN_URL: `${base}/google/token`,
-          GMAIL_API_URL: `${base}/gmail`,
-          META_GRAPH_URL: `${base}/meta`,
-        },
+        env: mockEnv(base),
       });
     });
   });
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const mock = await startMockProviders(Number(process.argv[2] ?? 3999));
-  console.log(`Mock Google and Meta on ${mock.base}`);
+// Playwright loads this file as CommonJS, so `import.meta` and top-level await are not available.
+if (process.argv[1]?.endsWith("mock-providers.mjs")) {
+  startMockProviders(Number(process.argv[2] ?? 3999)).then((mock) => console.log(`Mock Google and Meta on ${mock.base}`));
 }

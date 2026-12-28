@@ -51,6 +51,7 @@ export interface ReceiptDto {
   note: string | null;
   merchantOrderId: string | null;
   receivingVpa: string;
+  paidBy: string;
   /** UTR / bank ref if captured later — Slice 1 usually null */
   utr: string | null;
   upiRef: string | null;
@@ -226,14 +227,13 @@ export function buildReceipt(paymentId: string): ReceiptDto | null {
 
   textLines.push(separator(width));
   textLines.push(moneyLine("TOTAL", row.amount_paise, width));
-  textLines.push(
-    (row.method === "cash"
+  const paidBy =
+    row.method === "cash"
       ? "Paid by cash"
       : row.method === "card_counter"
         ? "Paid by card"
-        : `UPI: ${row.receiving_vpa}`
-    ).slice(0, width)
-  );
+        : `UPI: ${row.receiving_vpa}`;
+  textLines.push(paidBy.slice(0, width));
   // UTR not captured in Slice 1 payment model — leave null; show placeholder only if present
   textLines.push(separator(width));
   const thanks = settings.thankYouText || "Thank you! Visit again.";
@@ -251,6 +251,7 @@ export function buildReceipt(paymentId: string): ReceiptDto | null {
     note: row.note,
     merchantOrderId: row.merchant_order_id,
     receivingVpa: row.receiving_vpa,
+    paidBy,
     utr: null,
     upiRef: row.id,
     gst,

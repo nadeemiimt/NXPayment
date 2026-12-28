@@ -48,10 +48,10 @@ export default function OnboardingPage() {
         secondaryVpa: r.config.secondaryVpa ?? "",
         displayName: r.config.displayName,
         brandName: r.config.brandName,
-        accentColor: r.config.accentColor,
+        accentColor: r.config.accentColor || "#0B6E4F",
         webhookUrl: r.config.webhookUrl ?? "",
       });
-    });
+    }).catch((err: Error) => setError(err.message));
     refreshExtras().catch(() => undefined);
   }, [refreshExtras]);
 
@@ -131,7 +131,8 @@ export default function OnboardingPage() {
         VPA → branding → test payment. Money settles to your account; NXPayment is software.
       </p>
 
-      <div className="mt-8 space-y-4">
+      {/* Disabled until the saved values arrive, or they would overwrite what is being typed. */}
+      <fieldset disabled={!saved} className="mt-8 space-y-4">
         <Field label="Primary UPI VPA">
           <Input
             value={form.primaryVpa}
@@ -176,7 +177,7 @@ export default function OnboardingPage() {
         <Button size="lg" disabled={loading} onClick={save}>
           {loading ? "Saving…" : "Save & continue"}
         </Button>
-      </div>
+      </fieldset>
 
       <section className="mt-12 border-t border-[var(--nx-mist)] pt-8">
         <h2 className="font-display text-xl font-semibold">How customers pay</h2>

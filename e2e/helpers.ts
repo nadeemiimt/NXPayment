@@ -1,6 +1,7 @@
 import { expect, type APIRequestContext, type Page, type Response } from "@playwright/test";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:3847";
+export const MOCK_URL = `http://127.0.0.1:${process.env.E2E_MOCK_PORT ?? "3999"}`;
 
 export async function gotoPath(page: Page, path: string): Promise<Response | null> {
   return page.goto(path, { waitUntil: "domcontentloaded" });

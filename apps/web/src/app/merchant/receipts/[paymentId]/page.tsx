@@ -118,7 +118,7 @@ export default function ReceiptPrintPage() {
           <span>TOTAL</span>
           <span>{formatInr(receipt.amountPaise)}</span>
         </div>
-        <p>UPI: {receipt.receivingVpa}</p>
+        <p>{receipt.paidBy}</p>
         {receipt.utr && <p>UTR: {receipt.utr}</p>}
         <hr className="receipt-rule" />
         <p className="receipt-center">{receipt.thankYouText || "Thank you! Visit again."}</p>

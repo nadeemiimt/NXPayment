@@ -874,6 +874,7 @@ export interface Receipt {
   note: string | null;
   merchantOrderId: string | null;
   receivingVpa: string;
+  paidBy: string;
   utr: string | null;
   upiRef: string | null;
   gst: {

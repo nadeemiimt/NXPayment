@@ -27,7 +27,7 @@ export const config = {
   secondaryVpa: process.env.SECONDARY_VPA ?? "",
   displayName: process.env.MERCHANT_DISPLAY_NAME ?? "Merchant",
   brandName: process.env.BRAND_NAME ?? "NXPayment",
-  accentColor: process.env.ACCENT_COLOR ?? "#0B6E4F",
+  accentColor: process.env.ACCENT_COLOR || "#0B6E4F",
   logoUrl: process.env.LOGO_URL ?? "",
   paymentTtlMs: Number(process.env.PAYMENT_TTL_MS ?? 5 * 60 * 1000),
   expirePollMs: Number(process.env.EXPIRE_POLL_MS ?? 5000),

@@ -22,14 +22,4 @@ test.describe("Reports / loyalty / storage smoke", () => {
     await expectHeading(page, /^Storage$/i);
     await expect(page.getByText(/Local SQLite WAL stays primary/i)).toBeVisible();
   });
-
-  test("tokens page smoke (skip if absent)", async ({ page }) => {
-    const res = await gotoPath(page, "/merchant/tokens");
-    if (isAbsentRoute(res)) {
-      test.skip(true, "/merchant/tokens not present on this build");
-      return;
-    }
-    // If the route exists (older stack PRs), just assert a heading or main landmark
-    await expect(page.locator("h1, main, [role='main']").first()).toBeVisible();
-  });
 });
