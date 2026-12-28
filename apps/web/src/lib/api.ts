@@ -343,6 +343,10 @@ function errorMessage(data: Record<string, unknown>, status: number): string {
 }
 
 /** Calls go to the same address as the page; Next.js passes `/api` on to the API. */
+let clockOffset = 0;
+/** The shop computer's time. A phone with a wrong clock would otherwise show a wrong countdown. */
+export const serverNow = () => Date.now() + clockOffset;
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
@@ -352,6 +356,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }).catch(() => {
     throw new Error("Could not reach NXPayment. Check that it is running.");
   });
+  const serverTime = Date.parse(res.headers.get("date") ?? "");
+  if (serverTime) clockOffset = serverTime - Date.now();
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (data.error === "login_required") window.dispatchEvent(new Event(LOGIN_REQUIRED));

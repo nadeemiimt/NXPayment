@@ -4,9 +4,9 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { QRCodeSVG } from "qrcode.react";
-import { api, type ApiError, type Payment } from "@/lib/api";
+import { api, serverNow, type ApiError, type Payment } from "@/lib/api";
 import { usePoll } from "@/lib/use-poll";
-import { formatInr } from "@/lib/utils";
+import { formatCountdown, formatInr } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 
 const CLOSED: Partial<Record<Payment["status"], string>> = {
@@ -131,7 +131,7 @@ function MarkPaid(props: { payment: Payment; busy: boolean; onConfirm: () => voi
 function Countdown({ until }: { until: string }) {
   const [left, setLeft] = useState<number | null>(null);
   useEffect(() => {
-    const tick = () => setLeft(Math.max(0, Math.ceil((new Date(until).getTime() - Date.now()) / 1000)));
+    const tick = () => setLeft(new Date(until).getTime() - serverNow());
     tick();
     const t = setInterval(tick, 1000);
     return () => clearInterval(t);
@@ -139,7 +139,7 @@ function Countdown({ until }: { until: string }) {
   if (left === null) return null;
   return (
     <p className="mt-3 text-sm text-[var(--nx-muted)]">
-      Open for {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
+      Open for {formatCountdown(left)}
     </p>
   );
 }

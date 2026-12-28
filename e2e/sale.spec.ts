@@ -81,6 +81,27 @@ test.describe("Taking a payment", () => {
   });
 });
 
+test("the countdown starts at 5 minutes on the sale page and at checkout, even with a wrong phone clock", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const id = await takePayment(page, uniqueRupees(), "countdown");
+  const nearlyFive = /Open for (5:00|4:5\d)/;
+  await expect(page.getByText(nearlyFive)).toBeVisible();
+
+  const phone = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  // A phone whose clock is 9 hours fast. Timers still run, so the page can load.
+  await phone.addInitScript(() => {
+    const real = Date.now.bind(Date);
+    Date.now = () => real() + 9 * 60 * 60_000;
+  });
+  const checkout = await phone.newPage();
+  await checkout.goto(`${baseURL}/checkout/${id}`);
+  await expect(checkout.getByText(nearlyFive)).toBeVisible();
+  await phone.close();
+});
+
 test.describe("Customer checkout page", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 
