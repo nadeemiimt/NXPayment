@@ -110,6 +110,8 @@ export default function ReportsPage() {
       {totals && (
         <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <Metric label="Sales" value={formatInr(totals.totalSalesPaise)} accent />
+          <Metric label="Cash sales" value={formatInr(totals.cashSalesPaise ?? 0)} />
+          <Metric label="UPI sales" value={formatInr(totals.upiSalesPaise ?? 0)} />
           <Metric label="Paid" value={String(totals.successCount)} />
           <Metric label="Rejected" value={String(totals.failedCount)} />
           <Metric label="GST collected" value={formatInr(totals.gstCollectedPaise)} />

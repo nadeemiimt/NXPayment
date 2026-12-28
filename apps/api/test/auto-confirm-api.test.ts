@@ -276,14 +276,14 @@ describe("WhatsApp", () => {
 describe("counter sale and alerts", () => {
   it("marks a checkout paid in cash on the same confirm path", async () => {
     const id = await newPayment(15000);
-    const paid = await api.call("POST", `/api/payments/${id}/pay-in-person`, { method: "cash" });
+    const paid = await api.call("POST", `/api/payments/${id}/pay-in-person`, { method: "cash", tenderedPaise: 15000 });
     assert.equal(paid.status, 200);
     assert.deepEqual([paid.body.payment.status, paid.body.payment.method], ["SUCCESS", "cash"]);
     const receipt = await api.call("GET", `/api/merchant/payments/${id}/receipt`);
     assert.match(JSON.stringify(receipt.body), /Paid by cash/);
     const { tally } = (await api.call("GET", "/api/reports/tally")).body;
     assert.equal(tally.totalSalesPaise, 15000);
-    assert.equal((await api.call("POST", `/api/payments/${id}/pay-in-person`, { method: "cash" })).status, 409);
+    assert.equal((await api.call("POST", `/api/payments/${id}/pay-in-person`, { method: "cash", tenderedPaise: 15000 })).status, 409);
   });
 
   it("flags a burst of matching amounts, then clears the alert", async () => {

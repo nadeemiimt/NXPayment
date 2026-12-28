@@ -31,7 +31,7 @@ No `.env` file is needed. To change ports or the payment time limit, copy `deplo
 
 ### Upgrading an older install
 
-Stop NXPayment, update the code, then run `npm install` and `npm start`. The first start copies the database to `<database>.before-v7` and upgrades it; sales, stock and settings are kept. You then set the owner password on that computer. Until you do, other devices cannot set it.
+Stop NXPayment, update the code, then run `npm install` and `npm start`. The first start copies the database to `<database>.before-v8` and upgrades it; sales, stock and settings are kept. You then set the owner password on that computer. Until you do, other devices cannot set it.
 
 If that database was encrypted with the old `ADMIN_TOKEN`, leave that value in `.env` for this first start only. NXPayment reads the saved secrets once and writes them again under `SECRETS_KEY`, or under the key file next to the database when `SECRETS_KEY` is empty. Remove `ADMIN_TOKEN` after that start. The backup does not include the key file: copy it, or `SECRETS_KEY`, with the database.
 
@@ -80,7 +80,7 @@ The web app is on `localhost:4321`. The first login asks for a setup code, which
 - **Time limit.** A payment closes after 5 minutes (`PAYMENT_TTL_MS`), and its stock and points are given back. If the money arrived anyway, use **Mark as paid** in Payments.
 - **Stock** is held while a sale is open. A sale below cost is stopped; below your minimum profit it warns or stops.
 - **GST** is fixed on each sale when it is confirmed. Reports use India time and a financial year from April. Shops without GST registration should set the rate to 0.
-- **Cash and card at the counter** are buttons on the sale page. They use the same confirm path as UPI, including stock, points and GST. Paying through a card company is not available.
+- **Cash and UPI** are chosen on the sale page. UPI stays the default and still shows the QR. For cash, the cashier enters what the customer gave; the screen shows the change to return, and a sale is refused if that amount is less than the bill. The receipt records the bill, the cash given, and the change. Reports and tally count cash apart from UPI. Cash does not wait for a bank credit. Card at the counter is still a button on the UPI sale. Paying through a card company is not available. Stock, points, GST and the 5-minute limit still apply.
 
 ## Shopping agents
 
