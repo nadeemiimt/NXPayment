@@ -8,7 +8,8 @@ Direct-to-merchant **UPI checkout software** — buyers pay the merchant’s own
 | --- | --- |
 | `apps/api` | Fastify + SQLite payment API |
 | `apps/web` | Next.js SimpleCheckout + merchant admin |
-| `apps/mobile` | Flutter merchant confirm + tally |
+| `apps/mobile` | Flutter merchant confirm + tally; reads bank SMS alerts on Android |
+| `apps/desktop` | Opens the merchant pages in their own window (Mac / Windows) |
 | `packages/shared` | Shared money / UPI helpers |
 | `deploy/` | Docker Compose + Dockerfiles + `.env.example` |
 
@@ -20,8 +21,9 @@ Product docs (Project store): `docs/project-context.md`, `architecture-plan.md`,
 cp deploy/.env.example .env
 npm install
 
-# Both API (:3847) + web (:4321)
+# Start API (:3847) + web (:4321) in the background, and stop them
 npm run dev:up
+npm run dev:down
 
 # Or separately:
 npm run dev:api   # http://127.0.0.1:3847
@@ -33,9 +35,12 @@ npm run dev:web   # http://127.0.0.1:4321
 3. Open [http://127.0.0.1:4321/merchant/pending](http://127.0.0.1:4321/merchant/pending) → **Confirm**.  
 4. Buyer page polls to `SUCCESS`; webhook delivery is logged (or POSTed if `WEBHOOK_URL` is set).
 
+- [Auto-confirm, WhatsApp and saved keys](docs/auto-confirm.md)
+- [Test with a real ₹1 payment](docs/real-money-test.md)
+
 ### Playwright E2E
 
-Hermetic Chromium tests against temp SQLite (no Gmail / WhatsApp / LLM secrets). Ports: API `3847`, web `4321`.
+Hermetic Chromium tests against temp SQLite. Gmail and WhatsApp are played by a local mock server, so no real keys are needed. Ports: API `3847`, web `4321`, mock `3999`. Run `npm run dev:down` first.
 
 ```bash
 npm install
@@ -49,9 +54,9 @@ npm run build --workspace=@nxpayment/web
 CI=true npm run test:e2e
 ```
 
-Coverage: merchant onboarding/home, checkout QR wait, confirm/reject pending, inventory quick-add, reports, loyalty, storage, display kiosk. `/merchant/tokens` is soft-skipped when the route is absent.
+Coverage: merchant onboarding/home, checkout QR wait, confirm/reject pending, inventory quick-add, reports, loyalty, storage, display kiosk, auto-confirm from Gmail and phone alerts, ambiguous credits, WhatsApp, phone check, till, alerts.
 
-GitHub Actions: `.github/workflows/e2e.yml` (Node 20, install, build web, run Playwright, upload report on failure).
+GitHub Actions: `.github/workflows/e2e.yml` (Node 20, install, API typecheck and tests, build web, run Playwright, upload report on failure).
 
 ### Same-amount guard
 
@@ -71,6 +76,10 @@ flutter run
 
 Enter the API base URL on first launch (use your LAN IP on a device).
 
+### Desktop app
+
+`npm run desktop` starts NXPayment and shows it in its own window; closing the window stops it. To make an installer, run `npm run pack:mac` or `npm run pack:win` in `apps/desktop` on that system. The installer opens an existing NXPayment folder and needs Node.js 20+; it does not contain NXPayment itself. To use your browser instead, run `npm run merchant:launch`.
+
 ## Docker (one merchant install)
 
 ```bash
@@ -88,9 +97,8 @@ Stacked on Slice 2. Heuristic assist only unless `INSIGHTS_LLM_KEY` + `INSIGHTS_
 
 ### Smart confirm assist
 
-- `GET /api/payments/pending/assist` scores open payments vs observed bank credits (amount, time window, UTR, same-amount collisions).
-- `POST /api/payments/observed-credits` logs a manual/SMS-style credit; Pending UI shows confidence + one-tap Confirm.
-- Optional LLM path shares insights keys — without a real provider call, UI stays heuristic-only.
+- The Confirm page shows whether the bank has reported the money. Bank alerts and credits you log by hand use the same matching rules as [auto-confirm](docs/auto-confirm.md).
+- `GET /api/payments/pending/assist` returns that result; `POST /api/payments/observed-credits` logs a credit by hand. A hand-logged credit never confirms a payment on its own.
 
 ### Margin / loss guard
 
@@ -109,7 +117,7 @@ Stacked on Slice 2. Heuristic assist only unless `INSIGHTS_LLM_KEY` + `INSIGHTS_
 cd apps/api && npm test
 ```
 
-Adds confirm-scorer, margin math, and next-best offer generation coverage.
+Adds credit matching, margin math, and next-best offer generation coverage.
 
 ## Local shop SaaS (Slice 2 — malls / weight / loyalty)
 
@@ -192,7 +200,7 @@ Node **20+** required (`scripts/require-node20.js`).
 cd apps/api && npm test
 ```
 
-Covers GST math, bulk/retail profit math, storage config, report aggregates, display session happy path, confirm scorer, margin guard, loyalty offers, provider registry selection, agent create/status.
+Covers GST math, bulk/retail profit math, storage config, report aggregates, display session happy path, credit parsing and matching, auto-confirm, upgrades from older databases, margin guard, loyalty offers, provider registry selection, agent create/status.
 
 ## Agent shopping
 
@@ -220,7 +228,7 @@ Registry in `apps/api` (`upi_direct` default; `card_partner_visa` / `card_partne
 
 - `POST /api/payments` — create (`amountPaise`, optional `confirmDuplicate`, `idempotencyKey`, `shopId`)  
 - `GET /api/payments/:id` — status  
-- `GET /api/payments/pending/assist` — confirm confidence scores  
+- `GET /api/payments/pending/assist` — which open payments the bank has reported  
 - `POST /api/payments/observed-credits` — log bank credit for assist  
 - `POST /api/payments/:id/confirm` | `/reject`  
 - `GET/POST …/loyalty/customers/:id/next-offer` | `accept-offer`  
@@ -234,6 +242,7 @@ Registry in `apps/api` (`upi_direct` default; `card_partner_visa` / `card_partne
 - `GET/PUT /api/merchant/receipt-settings` · `GET …/payments/:id/receipt` · `…/receipt.escpos`  
 - `GET/PUT /api/merchant/providers` · `GET/POST /api/merchant/agents…`  
 - `/api/agent/v1/…` — agent commerce (see above)  
+- `/api/merchant/auto-confirm` · `gmail` · `phones` · `whatsapp` · `alerts` · `till` — see [auto-confirm](docs/auto-confirm.md)  
 - Shops / locations / inventory CRUD under `/api/merchant/…`  
 - `POST /api/reports/reconciliation` — **stub**  
 - Card / Authorize.net providers — **stubs only** (`not configured`)
