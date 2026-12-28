@@ -56,7 +56,7 @@ export default function PaymentsPage() {
           </thead>
           <tbody>
             {payments.map((p) => (
-              <tr key={p.id} className="border-b border-[var(--nx-line)]/70 last:border-0">
+              <tr key={p.id} className="border-b border-[var(--nx-line)] last:border-0">
                 <td className="px-4 py-3 font-medium">{formatInr(p.amountPaise)}</td>
                 <td className="px-4 py-3">
                   <StatusPill status={p.status} />

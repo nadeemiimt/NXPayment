@@ -147,7 +147,7 @@ export default function CheckoutStatusPage() {
 
             {waiting && (
               <>
-                <div className="mt-6 flex justify-center rounded-xl bg-[var(--nx-mist)]/80 p-4 sm:p-6">
+                <div className="mt-6 flex justify-center rounded-xl bg-[var(--nx-mist)] p-4 sm:p-6">
                   <QRCodeSVG
                     value={payment.upiUri}
                     size={qrSize}
@@ -179,7 +179,7 @@ export default function CheckoutStatusPage() {
             )}
 
             {payment.status === "SUCCESS" && (
-              <div className="mt-6 rounded-xl bg-[var(--nx-mist)]/80 px-4 py-5 text-center">
+              <div className="mt-6 rounded-xl bg-[var(--nx-mist)] px-4 py-5 text-center">
                 <p className="font-display text-3xl text-[var(--nx-accent)]">Success</p>
                 <p className="mt-1 text-sm text-[var(--nx-muted)]">
                   Confirmed{" "}

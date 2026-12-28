@@ -8,6 +8,14 @@ import { formatDateTime, formatInr, parseRupees } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
+const REASONS: Record<string, string> = {
+  exact_amount: "same amount",
+  within_5m: "arrived within 5 minutes",
+  within_30m: "arrived within 30 minutes",
+  outside_window: "arrived much later",
+  utr_present: "has a UTR",
+};
+
 function confidenceTone(c: string): string {
   if (c === "high") return "text-[#1B7A3D]";
   if (c === "medium") return "text-[#9A6B00]";
@@ -145,7 +153,7 @@ export default function PendingPage() {
                   </p>
                 )}
                 <p className="mt-1 text-xs text-[var(--nx-muted)]">
-                  {assist.reasons.join(" · ")}
+                  {assist.reasons.flatMap((r) => REASONS[r] ?? []).join(" · ")}
                 </p>
               </div>
               <div className="flex gap-2">

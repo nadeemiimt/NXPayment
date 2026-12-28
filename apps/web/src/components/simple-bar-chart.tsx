@@ -25,7 +25,7 @@ export function SimpleBarChart({
           <div key={p.key} className="flex h-full min-w-0 flex-1 flex-col gap-1">
             <div className="flex min-h-0 flex-1 items-end justify-center">
               <div
-                className="w-full max-w-24 rounded-t bg-[var(--nx-accent)]/80 transition-all"
+                className="w-full max-w-24 rounded-t bg-[var(--nx-accent)] transition-all"
                 style={{ height: `${Math.max(2, (p.value / max) * 100)}%` }}
                 title={`${p.label}: ${fmt(p.value)}`}
               />

@@ -161,7 +161,7 @@ export default function OnboardingPage() {
             onChange={toggleAgents}
           />
           {agentsEnabled && (
-            <div className="rounded-md bg-[var(--nx-mist)]/60 p-4 text-sm">
+            <div className="rounded-md bg-[var(--nx-mist)] p-4 text-sm">
               {freshApiKey ? (
                 <div className="space-y-2">
                   <p className="font-medium text-[var(--nx-ink)]">Copy your API key now</p>
@@ -227,7 +227,7 @@ function WebhookSecret({ example }: { example: boolean }) {
       .catch((e) => setError(e.message));
 
   return (
-    <div className="rounded-md bg-[var(--nx-mist)]/60 p-3 text-sm">
+    <div className="rounded-md bg-[var(--nx-mist)] p-3 text-sm">
       {example && !secret && (
         <p className="mb-2 text-[#9B2C2C]">
           Your webhook uses the public example secret, so anyone could fake it. Make a new one and update
