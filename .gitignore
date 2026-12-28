@@ -1,10 +1,11 @@
 node_modules/
 .next/
 dist/
-/data/
+data/
 .local/
 client_secret*.json
 .env
+*.key
 *.log
 .DS_Store
 apps/desktop/package-lock.json

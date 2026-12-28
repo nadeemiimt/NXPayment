@@ -102,18 +102,22 @@ class BankAlertListener : NotificationListenerService() {
   private fun post(pairing: Pairing, alert: JSONObject): Boolean {
     var connection: HttpURLConnection? = null
     return try {
-      connection = URL("${pairing.apiUrl}/api/observer/credits").openConnection() as HttpURLConnection
+      connection = URL("${pairing.apiUrl}/api/merchant/sms").openConnection() as HttpURLConnection
       connection.requestMethod = "POST"
       connection.connectTimeout = 10_000
       connection.readTimeout = 10_000
       connection.instanceFollowRedirects = false
       connection.doOutput = true
       connection.setRequestProperty("Content-Type", "application/json")
-      connection.setRequestProperty("Authorization", "Bearer ${pairing.deviceKey}")
+      connection.setRequestProperty("Authorization", "Bearer ${pairing.token}")
       alert.put("sentAt", System.currentTimeMillis())
       connection.outputStream.use { it.write(alert.toString().toByteArray()) }
       val status = connection.responseCode
       Log.i(TAG, "alert sent, HTTP $status")
+      if (status == 401) {
+        Pairing.clear(this)
+        return true
+      }
       status < 500 && status != 429
     } catch (e: Exception) {
       Log.w(TAG, "alert not sent: ${e.javaClass.simpleName}")
@@ -152,18 +156,19 @@ class BankAlertListener : NotificationListenerService() {
   }
 }
 
-/** The shop's address and this phone's key, kept in the app's private storage. */
-class Pairing(val apiUrl: String, val deviceKey: String) {
+/** The shop's address and this phone's login, kept in the app's private storage. */
+class Pairing(val apiUrl: String, val token: String) {
   companion object {
     private fun prefs(context: Context) = context.getSharedPreferences("bank_alerts", Context.MODE_PRIVATE)
 
     fun load(context: Context): Pairing? {
       val saved = prefs(context)
-      return Pairing(saved.getString("apiUrl", null) ?: return null, saved.getString("deviceKey", null) ?: return null)
+      val token = saved.getString("token", null) ?: return null
+      return Pairing(saved.getString("apiUrl", null) ?: return null, token)
     }
 
-    fun save(context: Context, apiUrl: String, deviceKey: String) =
-      prefs(context).edit().putString("apiUrl", apiUrl.trimEnd('/')).putString("deviceKey", deviceKey).apply()
+    fun save(context: Context, apiUrl: String, token: String) =
+      prefs(context).edit().putString("apiUrl", apiUrl.trimEnd('/')).putString("token", token).remove("deviceKey").apply()
 
     fun clear(context: Context) = prefs(context).edit().clear().apply()
   }

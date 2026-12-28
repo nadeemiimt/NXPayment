@@ -1,11 +1,11 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
-import { API_URL, MOCK_URL, createPaymentViaApi, gotoPath, uniqueRupees } from "./helpers";
+import { API_URL, MOCK_URL, OWNER_PASSWORD, WEB_URL, createPaymentViaApi, gotoPath, takePayment, uniqueRupees } from "./helpers";
 import { GOOGLE_CLIENT, MAILBOX, WHATSAPP } from "./mock-providers.mjs";
 
 test.describe.configure({ mode: "serial" });
 
 const set = (request: APIRequestContext, data: object) =>
-  request.put(`${API_URL}/api/merchant/auto-confirm`, { data });
+  request.put(`${API_URL}/api/merchant/matching`, { data, headers: write });
 
 const bankEmail = (request: APIRequestContext, rupees: string) =>
   request.post(`${MOCK_URL}/_test/mail`, {
@@ -24,9 +24,11 @@ const switchTo = async (page: Page, name: RegExp, on: boolean) => {
 };
 
 /** The tests share one database, so a retry must start without the last attempt's connections. */
+const write = { origin: WEB_URL };
+
 test.beforeAll(async ({ request }) => {
-  await request.delete(`${API_URL}/api/merchant/gmail/app`);
-  await request.delete(`${API_URL}/api/merchant/whatsapp`);
+  await request.delete(`${API_URL}/api/merchant/gmail/app`, { headers: write });
+  await request.delete(`${API_URL}/api/merchant/whatsapp`, { headers: write });
 });
 
 test.afterAll(async ({ request }) => {
@@ -52,6 +54,7 @@ test("connect Gmail with the client file, then a bank email confirms the payment
   await expect(page.getByText("Gmail is connected.")).toBeVisible();
   await expect(page.getByTestId("gmail")).toContainText(MAILBOX);
   await expect(page).toHaveURL(/\/merchant\/onboarding#auto-confirm$/);
+  await expect(page.getByText(/same amount sent outside NXPayment/)).toBeVisible();
   await switchTo(page, /Confirm payments automatically/, true);
 
   const amount = uniqueRupees(61);
@@ -62,7 +65,7 @@ test("connect Gmail with the client file, then a bank email confirms the payment
   await expect(page.getByRole("heading", { name: "Payment confirmed" })).toBeVisible();
 
   await gotoPath(page, "/merchant/alerts");
-  await expect(page.getByText(`₹${amount} confirmed automatically`)).toBeVisible();
+  await expect(page.getByText(`₹${amount} confirmed automatically`).first()).toBeVisible();
 });
 
 test("two payments with one amount wait for the merchant", async ({ page, request }) => {
@@ -87,20 +90,19 @@ test("two payments with one amount wait for the merchant", async ({ page, reques
   await expect(cards).toHaveCount(0);
 });
 
-test("a paired phone confirms from a bank SMS until it is removed", async ({ page, request }) => {
-  await gotoPath(page, "/merchant/onboarding");
-  const phones = page.getByTestId("phones");
-  await phones.getByLabel("Phone name").fill("Counter phone");
-  await phones.getByRole("button", { name: "Add phone" }).click();
-  const key = await phones.locator("code").innerText();
-  await phones.getByRole("button", { name: "Done" }).click();
-  await expect(phones.getByText(key)).toHaveCount(0);
+test("a logged-in phone confirms from a bank SMS until that device is logged out", async ({ page, request }) => {
+  const login = await request.post(`${API_URL}/api/auth/login`, {
+    headers: { origin: WEB_URL },
+    data: { secret: OWNER_PASSWORD, client: "app" },
+  });
+  expect(login.ok()).toBeTruthy();
+  const { token } = await login.json();
 
   const amount = uniqueRupees(63);
   const payment = await createPaymentViaApi(request, amount);
   const sms = () =>
-    request.post(`${API_URL}/api/observer/credits`, {
-      headers: { authorization: `Bearer ${key}` },
+    request.post(`${API_URL}/api/merchant/sms`, {
+      headers: { authorization: `Bearer ${token}`, origin: WEB_URL },
       data: {
         app: "com.google.android.apps.messaging",
         sender: "VM-HDFCBK",
@@ -113,10 +115,12 @@ test("a paired phone confirms from a bank SMS until it is removed", async ({ pag
   await gotoPath(page, `/checkout/${payment.id}`);
   await expect(page.getByRole("heading", { name: "Payment confirmed" })).toBeVisible();
 
-  await gotoPath(page, "/merchant/onboarding");
-  await expect(phones).toContainText("Last seen");
-  await phones.getByRole("button", { name: "Remove" }).click();
-  await expect(phones).not.toContainText("Counter phone");
+  await gotoPath(page, "/merchant/devices");
+  const row = page.getByRole("listitem").filter({ hasText: "reads bank SMS" });
+  await expect(row).toBeVisible();
+  page.once("dialog", (dialog) => dialog.accept());
+  await row.getByRole("button", { name: "Log out" }).click();
+  await expect(row).toHaveCount(0);
   expect((await sms()).status()).toBe(401);
 });
 
@@ -167,7 +171,7 @@ test("WhatsApp: share without an account, then connect, send the QR and check a 
 
 test("own branding and one payment at a time", async ({ page, request }) => {
   await gotoPath(page, "/merchant/onboarding");
-  await page.getByLabel("Brand name").fill("Asha Stores");
+  await page.getByLabel("Brand name", { exact: true }).fill("Asha Stores");
   await page.getByRole("button", { name: /Save & continue/ }).click();
   await expect(page.getByText(/Saved\. Try a/)).toBeVisible();
   await switchTo(page, /Hide NXPayment branding/, true);
@@ -184,18 +188,15 @@ test("own branding and one payment at a time", async ({ page, request }) => {
   await expect(page).toHaveURL(/\/checkout\/.+/);
   await expect(page.locator("main")).not.toContainText("NXPayment");
   await set(request, { hideNxChrome: false, onePaymentAtATime: false });
-  await request.put(`${API_URL}/api/merchant/config`, { data: { brandName: "NXPayment" } });
+  await request.put(`${API_URL}/api/merchant/config`, { data: { brandName: "NXPayment" }, headers: write });
 });
 
-test("till records cash, and alerts can be cleared", async ({ page }) => {
-  await gotoPath(page, "/merchant/till");
+test("cash on the sale page, and alerts can be cleared", async ({ page }) => {
   const amount = uniqueRupees(68);
-  await page.getByLabel(/Amount \(₹\)/).fill(amount);
-  await page.getByLabel(/Note/).fill("Two teas");
-  await page.getByRole("button", { name: "Record sale" }).click();
-  await expect(page.getByText(`₹${amount} recorded`)).toBeVisible();
-  await page.getByRole("listitem").filter({ hasText: "Two teas" }).getByRole("link", { name: "Receipt" }).click();
-  await expect(page.getByText(/Paid by cash/i).first()).toBeVisible();
+  await takePayment(page, amount, "Two teas");
+  await page.getByRole("button", { name: "Paid in cash" }).click();
+  await expect(page).toHaveURL(/\/merchant\/receipts\//);
+  await expect(page.getByText("Paid by cash")).toBeVisible();
 
   await gotoPath(page, "/merchant/alerts");
   await page.getByRole("button", { name: "Clear all" }).click();
@@ -220,7 +221,7 @@ test.describe("on a phone", () => {
     }
     await expect(page.getByRole("link", { name: "Open UPI app" })).toHaveAttribute("href", /^upi:/);
 
-    for (const path of [`/checkout/${payment.id}`, "/merchant/onboarding", "/merchant/pending", "/merchant/till", "/merchant/alerts"]) {
+    for (const path of [`/checkout/${payment.id}`, "/merchant/onboarding", "/merchant/pending", "/merchant/alerts"]) {
       await gotoPath(page, path);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       await page.waitForLoadState("networkidle").catch(() => undefined);

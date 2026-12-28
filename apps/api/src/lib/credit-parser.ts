@@ -9,6 +9,14 @@ export interface ParsedCredit {
   /** 12-digit UPI reference (RRN), when the alert carries exactly one. */
   utr: string | null;
   payer: string | null;
+  /** NX code from the UPI note, when the alert includes exactly one. */
+  payCode: string | null;
+}
+
+/** The code NXPayment puts at the start of the UPI note. */
+export function findPayCode(text: string): string | null {
+  const found = text.toUpperCase().match(/\bNX[A-Z2-9]{8}\b/g);
+  return found?.length === 1 ? found[0]! : null;
 }
 
 const AMOUNT = /(?:\brs\.?|\binr\.?|₹|\brupees)\s*:?\s*(\d[\d,]*(?:\.\d{1,2})?)(?!\.?\d)(\s*(?:lakhs?|lacs?|crores?|cr\b|k\b|thousand))?/gi;
@@ -76,6 +84,7 @@ export function parseCreditAlert(rawText: string): ParsedCredit | null {
     amountPaise: amountPaise!,
     utr: findUtr(text),
     payer: /\b(?:from|by|vpa)\s+(?:vpa\s+)?([a-z0-9._-]{2,64}@[a-z][a-z0-9]{1,30})\b/i.exec(text)?.[1] ?? null,
+    payCode: findPayCode(text),
   };
 }
 

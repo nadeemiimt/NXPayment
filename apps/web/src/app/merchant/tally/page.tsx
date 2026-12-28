@@ -6,54 +6,35 @@ import { formatInr } from "@/lib/utils";
 
 export default function TallyPage() {
   const [tally, setTally] = useState<Tally | null>(null);
-  const [gstStub, setGstStub] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api
-      .tally()
-      .then((r) => setTally(r.tally))
-      .catch((e) => setError(e.message));
+    const load = () =>
+      api
+        .tally()
+        .then((r) => setTally(r.tally))
+        .catch((e) => setError(e.message));
+    void load();
+    window.addEventListener("nx-shop-changed", load);
+    return () => window.removeEventListener("nx-shop-changed", load);
   }, []);
-
-  async function probeGst() {
-    const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:3847";
-    const res = await fetch(`${API_URL}/api/reports/gst-export`);
-    const data = await res.json();
-    setGstStub(data.message ?? JSON.stringify(data));
-  }
 
   return (
     <div>
       <h1 className="font-display text-3xl font-semibold">Tally</h1>
       <p className="mt-2 text-[var(--nx-muted)]">
-        Success / failed / sales for the last 30 days. Room for GST & reconciliation later.
+        The last 30 days for the active shop. See Reports for other dates and GST.
       </p>
       {error && <p className="mt-3 text-sm text-[#9B2C2C]">{error}</p>}
 
       {tally && (
         <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Metric label="Success" value={String(tally.successCount)} />
-          <Metric label="Failed" value={String(tally.failedCount)} />
-          <Metric label="Expired" value={String(tally.expiredCount)} />
+          <Metric label="Paid" value={String(tally.successCount)} />
+          <Metric label="Rejected" value={String(tally.failedCount)} />
+          <Metric label="Timed out" value={String(tally.expiredCount)} />
           <Metric label="Total sales" value={formatInr(tally.totalSalesPaise)} accent />
         </div>
       )}
-
-      <div className="mt-10 rounded-xl border border-dashed border-[var(--nx-line)] p-5">
-        <h2 className="font-display text-xl">Future reports</h2>
-        <p className="mt-1 text-sm text-[var(--nx-muted)]">
-          GST API export and bank reconciliation are extension stubs only — not integrated.
-        </p>
-        <button
-          type="button"
-          className="mt-4 text-sm font-medium text-[var(--nx-accent)] underline-offset-2 hover:underline"
-          onClick={probeGst}
-        >
-          Probe GST export stub
-        </button>
-        {gstStub && <p className="mt-2 text-sm text-[var(--nx-muted)]">{gstStub}</p>}
-      </div>
     </div>
   );
 }

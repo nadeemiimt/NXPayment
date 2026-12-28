@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { after, before, beforeEach, describe, it } from "node:test";
+// @ts-expect-error plain JavaScript, shared with Playwright
 import { GOOGLE_CLIENT, MAILBOX, WHATSAPP } from "../../../e2e/mock-providers.mjs";
 import { getDb } from "../src/db/schema.js";
 import { autoConfirmRoutes } from "../src/routes/auto-confirm.js";
@@ -32,7 +33,7 @@ beforeEach(async () => {
 
 const newPayment = async (amountPaise = 24000) =>
   (await api.call("POST", "/api/payments", { amountPaise, confirmDuplicate: true })).body.payment.id as string;
-const turnOn = () => api.call("PUT", "/api/merchant/auto-confirm", { autoConfirm: true });
+const turnOn = () => api.call("PUT", "/api/merchant/matching", { autoConfirm: true });
 
 describe("route protection", () => {
   it("keeps every merchant route in one group and lists the rest", async () => {
@@ -46,70 +47,70 @@ describe("route protection", () => {
     };
     for (const route of await collect(autoConfirmRoutes)) assert.match(route, / \/api\/merchant\//);
     assert.deepEqual(await collect(verifiedCallerRoutes), [
-      "GET /api/observer/status",
-      "POST /api/observer/credits",
       "GET /api/oauth/google/callback",
-      "GET /api/public/storefront",
       "POST /api/public/phone-check/send",
       "POST /api/public/phone-check/verify",
     ]);
   });
 });
 
-describe("paired phone", () => {
-  const send = (key: string, extra = {}) =>
+describe("phone signed in through Devices", () => {
+  const send = (token: string, extra = {}) =>
     api.call(
       "POST",
-      "/api/observer/credits",
-      { app: "com.google.android.apps.messaging", sender: "VM-HDFCBK", text: BANK_SMS, postedAt: Date.now(), sentAt: Date.now(), ...extra },
-      { authorization: `Bearer ${key}` }
+      "/api/merchant/sms",
+      {
+        app: "com.google.android.apps.messaging",
+        sender: "VM-HDFCBK",
+        text: BANK_SMS,
+        postedAt: Date.now(),
+        sentAt: Date.now(),
+        ...extra,
+      },
+      { headers: { authorization: `Bearer ${token}` } }
     );
 
-  it("confirms a payment from a bank SMS, and stops when removed", async () => {
+  it("confirms a payment from a bank SMS, and stops when that device is logged out", async () => {
     await turnOn();
-    const paired = await api.call("POST", "/api/merchant/phones", { name: "Counter phone" });
-    const key = paired.body.deviceKey as string;
+    const { createSession } = await import("../src/services/auth.js");
+    const phone = createSession("owner", "Counter phone");
     const id = await newPayment();
 
-    assert.equal((await send(key)).body.status, "confirmed");
+    assert.equal((await send(phone.token)).body.status, "confirmed");
     assert.equal(getPayment(id)?.status, "SUCCESS");
-    assert.equal((await send(key)).body.status, "repeated");
+    assert.equal((await send(phone.token)).body.status, "repeated");
 
-    const listed = await api.call("GET", "/api/merchant/auto-confirm");
-    assert.ok(listed.body.phones[0].lastSeenAt);
-    assert.ok(!JSON.stringify(listed.body).includes(key));
-    assert.ok(!fs.readFileSync(dbFile).includes(key));
+    const listed = await api.call("GET", "/api/merchant/matching");
+    assert.ok(listed.body.phones.some((p: { name: string; lastSeenAt: string }) => p.lastSeenAt && p.name === "Counter phone"));
+    assert.ok(!JSON.stringify(listed.body).includes(phone.token));
+    assert.ok(!fs.readFileSync(dbFile).includes(phone.token));
 
-    await api.call("DELETE", `/api/merchant/phones/${paired.body.device.id}`);
-    assert.equal((await send(key)).status, 401);
+    await api.call("DELETE", `/api/auth/devices/${phone.session.id}`);
+    assert.equal((await send(phone.token)).status, 401);
   });
 
-  it("refuses callers without a key, and blocks guessing", async () => {
+  it("refuses a phone that is not logged in", async () => {
     const id = await newPayment();
     await turnOn();
-    assert.equal((await api.call("POST", "/api/observer/credits", {})).status, 401);
-    let last = 0;
-    for (let i = 0; i < 25; i++) last = (await send(`guess-${i}`)).status;
-    assert.equal(last, 429);
+    assert.equal((await api.call("POST", "/api/merchant/sms", {}, { auth: false })).status, 401);
     assert.equal(getPayment(id)?.status, "ACTIVE");
   });
 
   it("ignores a customer texting a fake bank message", async () => {
     await turnOn();
-    const { deviceKey } = (await api.call("POST", "/api/merchant/phones", { name: "Phone" })).body;
     const id = await newPayment();
-    assert.equal((await send(deviceKey, { sender: "+919876543210" })).body.status, "ignored");
+    const token = api.token();
+    assert.equal((await send(token, { sender: "+919876543210" })).body.status, "ignored");
     const chat = { app: "com.google.android.apps.nbu.paisa.user", sender: "Rahul", text: "Paid you ₹240" };
-    assert.equal((await send(deviceKey, chat)).body.status, "recorded");
+    assert.equal((await send(token, chat)).body.status, "recorded");
     assert.equal(getPayment(id)?.status, "ACTIVE");
   });
 
   it("corrects a phone clock that is wrong", async () => {
     await turnOn();
-    const { deviceKey } = (await api.call("POST", "/api/merchant/phones", { name: "Phone" })).body;
     const id = await newPayment();
     const wrong = Date.now() - 3 * 60 * 60 * 1000;
-    assert.equal((await send(deviceKey, { postedAt: wrong, sentAt: wrong })).body.status, "confirmed");
+    assert.equal((await send(api.token(), { postedAt: wrong, sentAt: wrong })).body.status, "confirmed");
     assert.equal(getPayment(id)?.status, "SUCCESS");
   });
 });
@@ -142,7 +143,7 @@ describe("Gmail", () => {
     await Promise.all([checkGmail(), checkGmail()]);
     assert.equal(getPayment(id)?.status, "SUCCESS");
 
-    const { gmail } = (await api.call("GET", "/api/merchant/auto-confirm")).body;
+    const { gmail } = (await api.call("GET", "/api/merchant/matching")).body;
     assert.deepEqual([gmail.connected, gmail.email, gmail.error], [true, MAILBOX, null]);
   });
 
@@ -163,7 +164,7 @@ describe("Gmail", () => {
     mock.endAccess();
     await checkGmail();
     await checkGmail();
-    const { gmail } = (await api.call("GET", "/api/merchant/auto-confirm")).body;
+    const { gmail } = (await api.call("GET", "/api/merchant/matching")).body;
     assert.match(gmail.error, /Connect Gmail again/);
     const { alerts } = (await api.call("GET", "/api/merchant/alerts")).body;
     assert.equal(alerts.filter((a: { kind: string }) => a.kind === "gmail_disconnected").length, 1);
@@ -173,7 +174,7 @@ describe("Gmail", () => {
     const { back, finish } = await connect();
     await finish();
     await api.call("PUT", "/api/merchant/whatsapp", WHATSAPP);
-    const status = JSON.stringify((await api.call("GET", "/api/merchant/auto-confirm")).body);
+    const status = JSON.stringify((await api.call("GET", "/api/merchant/matching")).body);
     const stored = Buffer.concat(["", "-wal"].map((s) => (fs.existsSync(dbFile + s) ? fs.readFileSync(dbFile + s) : Buffer.alloc(0))));
     const logs = api.logs.join("");
     const secrets = [GOOGLE_CLIENT.secret, GOOGLE_CLIENT.id, WHATSAPP.token, "mock-refresh-", back.searchParams.get("code")!, back.searchParams.get("state")!];
@@ -199,7 +200,7 @@ describe("WhatsApp", () => {
   it("rejects credentials that Meta rejects, and saves nothing", async () => {
     const res = await api.call("PUT", "/api/merchant/whatsapp", { token: "wrong-token", phoneId: WHATSAPP.phoneId });
     assert.equal(res.status, 502);
-    assert.equal((await api.call("GET", "/api/merchant/auto-confirm")).body.whatsapp.connected, false);
+    assert.equal((await api.call("GET", "/api/merchant/matching")).body.whatsapp.connected, false);
   });
 
   it("offers a share link without an account, and sends the QR with one", async () => {
@@ -219,14 +220,14 @@ describe("WhatsApp", () => {
   });
 
   it("makes the server require a verified number before checkout", async () => {
-    const early = await api.call("PUT", "/api/merchant/auto-confirm", { phoneCheck: true });
+    const early = await api.call("PUT", "/api/merchant/matching", { phoneCheck: true });
     assert.equal(early.status, 400);
     assert.equal((await api.call("POST", "/api/public/phone-check/send", { phone: PHONE })).status, 404);
 
     await api.call("PUT", "/api/merchant/whatsapp", WHATSAPP);
-    await api.call("PUT", "/api/merchant/auto-confirm", { phoneCheck: true });
-    assert.equal((await api.call("GET", "/api/public/storefront")).body.storefront.phoneCheckRequired, true);
-    assert.equal((await api.call("POST", "/api/payments", { amountPaise: 100 })).status, 403);
+    await api.call("PUT", "/api/merchant/matching", { phoneCheck: true });
+    assert.equal((await api.call("GET", "/api/checkout/config")).body.phoneCheckRequired, true);
+    assert.equal((await api.call("POST", "/api/payments", { amountPaise: 100 }, { auth: false })).status, 403);
 
     const sent = await api.call("POST", "/api/public/phone-check/send", { phone: PHONE });
     assert.deepEqual(Object.keys(sent.body), ["challengeId"]);
@@ -237,27 +238,30 @@ describe("WhatsApp", () => {
     const { phonePass } = (await verify(code)).body;
     assert.equal((await verify(code)).status, 400);
 
-    assert.equal((await api.call("POST", "/api/payments", { amountPaise: 100, phonePass })).status, 201);
-    assert.equal((await api.call("POST", "/api/payments", { amountPaise: 200, phonePass })).status, 403);
+    assert.equal((await api.call("POST", "/api/payments", { amountPaise: 100, phonePass }, { auth: false })).status, 201);
+    assert.equal((await api.call("POST", "/api/payments", { amountPaise: 200, phonePass }, { auth: false })).status, 403);
 
     // If WhatsApp is disconnected, checkout must not be locked.
     await api.call("DELETE", "/api/merchant/whatsapp");
-    assert.equal((await api.call("POST", "/api/payments", { amountPaise: 300 })).status, 201);
+    assert.equal((await api.call("POST", "/api/payments", { amountPaise: 300 }, { auth: false })).status, 201);
   });
 
   it("gives the pass back when the same-amount warning stops the payment", async () => {
     await newPayment(500);
     await api.call("PUT", "/api/merchant/whatsapp", WHATSAPP);
-    await api.call("PUT", "/api/merchant/auto-confirm", { phoneCheck: true });
+    await api.call("PUT", "/api/merchant/matching", { phoneCheck: true });
     const { challengeId } = (await api.call("POST", "/api/public/phone-check/send", { phone: PHONE })).body;
     const { phonePass } = (await api.call("POST", "/api/public/phone-check/verify", { challengeId, code: lastCode() })).body;
-    assert.equal((await api.call("POST", "/api/payments", { amountPaise: 500, phonePass })).status, 409);
-    assert.equal((await api.call("POST", "/api/payments", { amountPaise: 500, phonePass, confirmDuplicate: true })).status, 201);
+    assert.equal((await api.call("POST", "/api/payments", { amountPaise: 500, phonePass }, { auth: false })).status, 409);
+    assert.equal(
+      (await api.call("POST", "/api/payments", { amountPaise: 500, phonePass, confirmDuplicate: true }, { auth: false })).status,
+      201
+    );
   });
 
   it("limits codes per number and guesses per code", async () => {
     await api.call("PUT", "/api/merchant/whatsapp", WHATSAPP);
-    await api.call("PUT", "/api/merchant/auto-confirm", { phoneCheck: true });
+    await api.call("PUT", "/api/merchant/matching", { phoneCheck: true });
     const { challengeId } = (await api.call("POST", "/api/public/phone-check/send", { phone: PHONE })).body;
     const code = lastCode();
     for (let i = 0; i < 5; i++) await api.call("POST", "/api/public/phone-check/verify", { challengeId, code: "x" });
@@ -269,18 +273,17 @@ describe("WhatsApp", () => {
   });
 });
 
-describe("till and alerts", () => {
-  it("records cash once, as paid", async () => {
-    const sale = { amountPaise: 15000, method: "cash", idempotencyKey: "till-key-01" };
-    const first = await api.call("POST", "/api/merchant/till", sale);
-    const again = await api.call("POST", "/api/merchant/till", sale);
-    assert.equal(first.status, 201);
-    assert.deepEqual([first.body.payment.status, first.body.payment.method], ["SUCCESS", "cash"]);
-    assert.equal(again.body.payment.id, first.body.payment.id);
-    assert.equal((await api.call("GET", "/api/merchant/till")).body.sales.length, 1);
+describe("counter sale and alerts", () => {
+  it("marks a checkout paid in cash on the same confirm path", async () => {
+    const id = await newPayment(15000);
+    const paid = await api.call("POST", `/api/payments/${id}/pay-in-person`, { method: "cash" });
+    assert.equal(paid.status, 200);
+    assert.deepEqual([paid.body.payment.status, paid.body.payment.method], ["SUCCESS", "cash"]);
+    const receipt = await api.call("GET", `/api/merchant/payments/${id}/receipt`);
+    assert.match(JSON.stringify(receipt.body), /Paid by cash/);
     const { tally } = (await api.call("GET", "/api/reports/tally")).body;
     assert.equal(tally.totalSalesPaise, 15000);
-    assert.equal((await api.call("POST", "/api/merchant/till", { amountPaise: -1, method: "cash" })).status, 400);
+    assert.equal((await api.call("POST", `/api/payments/${id}/pay-in-person`, { method: "cash" })).status, 409);
   });
 
   it("flags a burst of matching amounts, then clears the alert", async () => {
@@ -294,7 +297,7 @@ describe("till and alerts", () => {
   });
 
   it("explains a bad request in one line", async () => {
-    const res = await api.call("PUT", "/api/merchant/auto-confirm", { trustedSenders: ["bad sender!"] });
+    const res = await api.call("PUT", "/api/merchant/matching", { trustedSenders: ["bad sender!"] });
     assert.equal(res.status, 400);
     assert.match(res.body.message, /trustedSenders/);
   });

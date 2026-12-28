@@ -1,13 +1,14 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { listProviders } from "../rails/registry.js";
 import {
   generateAgentKey,
   getAgentKeyStatus,
   revokeAgentKey,
   revokeAllAgentKeys,
 } from "../services/agent-keys.js";
-import { getMerchantConfig, updateMerchantConfig } from "../services/merchant.js";
+import { PLACEHOLDER_VPA } from "../config.js";
+import { isExampleWebhookSecret } from "../db/schema.js";
+import { getMerchantConfig, rotateWebhookSecret, updateMerchantConfig } from "../services/merchant.js";
 import {
   getProviderSettings,
   updateProviderSettings,
@@ -19,34 +20,31 @@ const updateSchema = z.object({
     .string()
     .regex(/^[a-zA-Z0-9.\-_]{2,}@[a-zA-Z]{2,}$/)
     .optional(),
-  secondaryVpa: z
-    .string()
-    .regex(/^[a-zA-Z0-9.\-_]{2,}@[a-zA-Z]{2,}$/)
-    .nullable()
-    .optional(),
   displayName: z.string().min(1).max(64).optional(),
   brandName: z.string().min(1).max(64).optional(),
-  accentColor: z.string().min(4).max(32).optional(),
-  logoUrl: z.string().url().nullable().optional(),
-  webhookUrl: z.string().url().nullable().optional(),
+  webhookUrl: z
+    .string()
+    .url()
+    .regex(/^https?:/i)
+    .nullable().optional(),
+});
+
+const view = (c: ReturnType<typeof getMerchantConfig>) => ({
+  primaryVpa: c.primaryVpa,
+  displayName: c.displayName,
+  brandName: c.brandName,
+  webhookUrl: c.webhookUrl,
+  webhookSecretIsExample: isExampleWebhookSecret(c.webhookSecret),
+  webhookSecretUnreadable: c.webhookSecretUnreadable,
+  upiIdReady: c.primaryVpa.toLowerCase() !== PLACEHOLDER_VPA,
+  paymentTtlMs: c.paymentTtlMs,
+  updatedAt: c.updatedAt,
 });
 
 export async function merchantRoutes(app: FastifyInstance) {
   app.get("/api/merchant/config", async () => {
     const config = getMerchantConfig();
-    return {
-      config: {
-        primaryVpa: config.primaryVpa,
-        secondaryVpa: config.secondaryVpa,
-        displayName: config.displayName,
-        brandName: config.brandName,
-        accentColor: config.accentColor,
-        logoUrl: config.logoUrl,
-        webhookUrl: config.webhookUrl,
-        paymentTtlMs: config.paymentTtlMs,
-        updatedAt: config.updatedAt,
-      },
-    };
+    return { config: view(config) };
   });
 
   app.put("/api/merchant/config", async (req, reply) => {
@@ -55,20 +53,16 @@ export async function merchantRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: "invalid_body", details: parsed.error.flatten() });
     }
     const config = updateMerchantConfig(parsed.data);
-    return {
-      config: {
-        primaryVpa: config.primaryVpa,
-        secondaryVpa: config.secondaryVpa,
-        displayName: config.displayName,
-        brandName: config.brandName,
-        accentColor: config.accentColor,
-        logoUrl: config.logoUrl,
-        webhookUrl: config.webhookUrl,
-        paymentTtlMs: config.paymentTtlMs,
-        updatedAt: config.updatedAt,
-      },
-    };
+    return { config: view(config) };
   });
+
+  app.get("/api/merchant/webhook-secret", async () => ({
+    secret: getMerchantConfig().webhookSecret,
+  }));
+
+  app.post("/api/merchant/webhook-secret/rotate", async () => ({
+    secret: rotateWebhookSecret().webhookSecret,
+  }));
 
   app.get("/api/merchant/webhooks", async () => {
     return { deliveries: listWebhookDeliveries() };
@@ -127,46 +121,5 @@ export async function merchantRoutes(app: FastifyInstance) {
   app.post("/api/merchant/agents/revoke-all", async () => {
     const revoked = revokeAllAgentKeys();
     return { revoked, ...getAgentKeyStatus() };
-  });
-
-  app.get("/api/rails", async () => {
-    const settings = getProviderSettings();
-    const rails = await Promise.all(
-      listProviders().map(async (p) => ({
-        id: p.id,
-        label: p.capabilities.label,
-        category: p.capabilities.category,
-        enabled:
-          (p.capabilities.category === "upi" && settings.upiEnabled) ||
-          (p.capabilities.category === "cards" && settings.cardsEnabled) ||
-          (p.capabilities.category === "other" && settings.otherEnabled),
-        health: await p.healthCheck(),
-        note: p.capabilities.create ? undefined : "not configured (stub)",
-      }))
-    );
-    return {
-      rails,
-      primary: settings.primaryProvider,
-      backup: settings.backupProvider,
-    };
-  });
-
-  app.post("/api/rails/:id/checkout", async (req, reply) => {
-    const { id } = req.params as { id: string };
-    if (
-      id === "card_partner_visa" ||
-      id === "card_partner_mastercard" ||
-      id === "authorize_net" ||
-      id === "visa_partner" ||
-      id === "mastercard_partner"
-    ) {
-      return reply.code(501).send({
-        error: "not_configured",
-        message: `${id} is not configured — partner acquiring required (stub only)`,
-      });
-    }
-    return reply
-      .code(400)
-      .send({ error: "use_payments_create", message: "Use POST /api/payments" });
   });
 }

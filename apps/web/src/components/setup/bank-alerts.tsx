@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { api, type AutoConfirmStatus } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,12 +20,17 @@ export function BankAlerts({ status, run }: { status: AutoConfirmStatus; run: Ru
     <div className="mt-4 space-y-3">
       <ToggleRow
         label="Confirm payments automatically"
-        hint={noSource ? "Connect Gmail or a phone below first" : "Uses the bank alerts below"}
+        hint={noSource ? "Connect Gmail or log the phone app in from Devices first" : "Uses the bank alerts below"}
         checked={settings.autoConfirm}
         onChange={(on) => run(() => api.updateAutoConfirm({ autoConfirm: on }))}
       />
+      <p className="text-sm text-[var(--nx-muted)]">
+        Most bank alerts do not include who paid or a note. The same amount sent outside NXPayment, while one
+        checkout is waiting, can be taken as that customer&apos;s payment. When an alert includes the NX code
+        from the UPI note, that payment is matched exactly. A different code is not confirmed automatically.
+      </p>
       <Gmail gmail={gmail} run={run} />
-      <Phones phones={phones} run={run} />
+      <Phones phones={phones} />
       <TrustedSenders senders={settings.trustedSenders} run={run} />
     </div>
   );
@@ -128,85 +134,28 @@ function Gmail({ gmail, run }: { gmail: AutoConfirmStatus["gmail"]; run: RunChan
   );
 }
 
-function Phones({ phones, run }: { phones: AutoConfirmStatus["phones"]; run: RunChange }) {
-  const [name, setName] = useState("");
-  const [deviceKey, setDeviceKey] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
-
+function Phones({ phones }: { phones: AutoConfirmStatus["phones"] }) {
   return (
     <div className={card} data-testid="phones">
       <p className="font-medium">Bank SMS on an Android phone</p>
       <p className="mt-1 text-[var(--nx-muted)]">
-        The NXPayment phone app sends your bank&apos;s credit messages here, and nothing else.
+        Log the phone app in from Devices, then turn on Read bank SMS. There is no second key.
       </p>
       {phones.length > 0 && (
         <ul className="mt-3 space-y-2">
           {phones.map((p) => (
-            <li key={p.id} className="flex items-center justify-between gap-3">
-              <span>
-                {p.name}
-                <span className="block text-xs text-[var(--nx-muted)]">
-                  {p.lastSeenAt ? `Last seen ${time(p.lastSeenAt)}` : "Not seen yet"}
-                </span>
+            <li key={p.id}>
+              {p.name}
+              <span className="block text-xs text-[var(--nx-muted)]">
+                {p.lastSeenAt ? `Last read ${time(p.lastSeenAt)}` : "Not seen yet"}
               </span>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => run(() => api.removePhone(p.id), `${p.name} is removed.`)}
-              >
-                Remove
-              </Button>
             </li>
           ))}
         </ul>
       )}
-      {deviceKey ? (
-        <div className="mt-3 rounded-md bg-[var(--nx-mist)]/60 p-3">
-          <p className="font-medium">Copy this key into the phone app now. It is shown only once.</p>
-          <code className="mt-2 block break-all rounded bg-[var(--nx-paper)] p-2 text-xs">{deviceKey}</code>
-          <div className="mt-2 flex gap-2">
-            {/* Browsers offer the clipboard only on https and localhost. */}
-            {typeof navigator !== "undefined" && navigator.clipboard && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => navigator.clipboard.writeText(deviceKey).then(() => setCopied(true))}
-              >
-                {copied ? "Copied" : "Copy"}
-              </Button>
-            )}
-            <Button size="sm" variant="ghost" onClick={() => setDeviceKey(null)}>
-              Done
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <form
-          className="mt-3 flex gap-2"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            await run(async () => {
-              const paired = await api.pairPhone(name.trim());
-              setDeviceKey(paired.deviceKey);
-              setCopied(false);
-              setName("");
-              return api.getAutoConfirm();
-            });
-          }}
-        >
-          <Input
-            aria-label="Phone name"
-            placeholder="Counter phone"
-            maxLength={40}
-            required
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-          <Button type="submit" variant="outline">
-            Add phone
-          </Button>
-        </form>
-      )}
+      <Button asChild size="sm" variant="outline" className="mt-3">
+        <Link href="/merchant/devices">Open Devices</Link>
+      </Button>
     </div>
   );
 }

@@ -10,6 +10,12 @@ export class CircuitBreaker {
     private readonly resetMs: number
   ) {}
 
+  reset() {
+    this.failures = 0;
+    this.state = "closed";
+    this.openedAt = 0;
+  }
+
   getStatus() {
     this.maybeHalfOpen();
     return {

@@ -3,6 +3,7 @@ import { createHmac } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, beforeEach, describe, it } from "node:test";
+import { sideEffectBreaker } from "../src/services/webhooks.js";
 import { expireDuePayments } from "../src/services/payments.js";
 import { setSecret } from "../src/services/secret-store.js";
 import { freshDb, minutesAgo, setPayment, testApp } from "./helpers.js";
@@ -31,12 +32,16 @@ describe("payments over HTTP", () => {
     const done = await act(p.id, "confirm");
     assert.equal(done.body.payment.status, "SUCCESS");
     assert.ok(done.body.payment.confirmedAt);
-    assert.equal((await act(p.id, "confirm")).status, 400);
+    assert.equal((await act(p.id, "confirm")).body.payment.status, "SUCCESS");
   });
 
   it("confirms without a request body, as the phone app does", async () => {
     const p = await create(199);
-    const res = await api.app.inject({ method: "POST", url: `/api/payments/${p.id}/confirm` });
+    const res = await api.app.inject({
+      method: "POST",
+      url: `/api/payments/${p.id}/confirm`,
+      headers: { authorization: `Bearer ${api.token()}`, origin: "http://127.0.0.1:4321" },
+    });
     assert.equal(res.statusCode, 200);
   });
 
@@ -62,7 +67,7 @@ describe("payments over HTTP", () => {
   it("one payment at a time, when the merchant wants it", async () => {
     await create(100);
     await create(200);
-    await api.call("PUT", "/api/merchant/auto-confirm", { onePaymentAtATime: true });
+    await api.call("PUT", "/api/merchant/matching", { onePaymentAtATime: true });
     const res = await api.call("POST", "/api/payments", { amountPaise: 300 });
     assert.deepEqual([res.status, res.body.error], [409, "payment_in_progress"]);
     assert.equal(res.body.existing.length, 2);
@@ -95,8 +100,10 @@ describe("payments over HTTP", () => {
     try {
       const { port } = server.address() as AddressInfo;
       await api.call("PUT", "/api/merchant/config", { webhookUrl: `http://127.0.0.1:${port}/hook` });
+      sideEffectBreaker.reset();
       const p = await create(106);
       await act(p.id, "confirm");
+      for (let i = 0; i < 20 && received.length === 0; i++) await new Promise((r) => setTimeout(r, 25));
       assert.equal(received.length, 1);
       const [hit] = received;
       assert.equal(hit!.headers["x-nxpayment-event"], "payment.success");

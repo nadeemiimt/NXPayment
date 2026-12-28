@@ -149,7 +149,7 @@ async function up({ open }) {
   fs.mkdirSync(stateDir, { recursive: true });
   fs.mkdirSync(path.join(root, "data"), { recursive: true });
 
-  const env = { NEXT_PUBLIC_API_URL: settings.NEXT_PUBLIC_API_URL || api };
+  const env = { API_INTERNAL_URL: api, WEB_PORT: "4321", WEB_URL: web };
   if (!settings.DB_PATH || settings.DB_PATH === DOCKER_DB_PATH) {
     env.DB_PATH = path.join(root, "data", "nxpayment.sqlite");
   }

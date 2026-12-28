@@ -1,167 +1,155 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, type StorageMode, type StorageSettings } from "@/lib/api";
+import { api, type StorageSettings } from "@/lib/api";
+import { formatDateTime } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-export default function StoragePage() {
+const size = (bytes: number | null) => (bytes == null ? "" : ` (${Math.max(1, Math.round(bytes / 1024))} KB)`);
+
+export default function BackupPage() {
   const [storage, setStorage] = useState<StorageSettings | null>(null);
-  const [mode, setMode] = useState<StorageMode>("local_only");
-  const [secondaryPath, setSecondaryPath] = useState("");
-  const [onlineEnabled, setOnlineEnabled] = useState(false);
-  const [onlineConn, setOnlineConn] = useState("");
+  const [path, setPath] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  async function load() {
-    const r = await api.getStorage();
-    setStorage(r.storage);
-    setMode(r.storage.mode);
-    setSecondaryPath(r.storage.secondaryPath ?? "");
-    setOnlineEnabled(r.storage.onlinePrimaryEnabled);
-  }
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    load().catch((e) => setError(e.message));
+    api
+      .getStorage()
+      .then(({ storage: s }) => {
+        setStorage(s);
+        setPath(s.secondaryPath ?? "");
+      })
+      .catch((e) => setError(e.message));
   }, []);
 
-  async function save() {
+  async function run(task: () => Promise<void>) {
+    setBusy(true);
     setError(null);
     setMsg(null);
     try {
-      const r = await api.updateStorage({
-        mode,
-        secondaryPath: secondaryPath.trim() || null,
-        onlinePrimaryEnabled: onlineEnabled,
-        onlineConnectionString: onlineConn.trim() ? onlineConn.trim() : undefined,
-      });
-      setStorage(r.storage);
-      setOnlineConn("");
-      setMsg("Storage settings saved. Connection strings stay encrypted at rest.");
+      await task();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Save failed");
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
     }
   }
 
-  async function backup() {
-    setError(null);
-    setMsg(null);
-    try {
-      const r = await api.runBackup();
-      setStorage(r.storage);
-      setMsg(r.backup.ok ? `Backup copied to ${r.backup.copiedTo}` : r.backup.error);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Backup failed");
-    }
+  async function backupNow() {
+    const r = await api.runBackup();
+    setStorage(r.storage);
+    if (!r.backup.ok) throw new Error(`Backup failed: ${r.backup.error}`);
+    setMsg(`Backup saved and checked: ${r.backup.copiedTo}`);
   }
+
+  const on = storage?.mode === "local_replica";
+  const minutes = Math.round((storage?.backupIntervalMs ?? 0) / 60_000);
 
   return (
-    <div>
-      <h1 className="font-display text-3xl font-semibold">Storage</h1>
-      <p className="mt-2 max-w-2xl text-[var(--nx-muted)]">
-        Local SQLite WAL stays primary. Optional secondary file backup; hybrid/online Postgres is
-        configured here but ships in Slice 2.
+    <div className="max-w-2xl">
+      <h1 className="font-display text-3xl font-semibold">Backup</h1>
+      <p className="mt-2 text-[var(--nx-muted)]">
+        Sales are saved in one file on this computer. Keep a copy on a USB drive or another disk, so a
+        broken computer does not lose them.
       </p>
-
       {error && <p className="mt-3 text-sm text-[#9B2C2C]">{error}</p>}
-      {msg && <p className="mt-3 text-sm text-[var(--nx-accent)]">{msg}</p>}
+      {!error && storage?.lastBackupError && (
+        <p className="mt-3 text-sm text-[#9B2C2C]">The last backup failed: {storage.lastBackupError}</p>
+      )}
+      {msg && <p className="mt-3 break-all text-sm text-[var(--nx-accent)]">{msg}</p>}
 
-      <div className="mt-8 space-y-5">
-        <label className="block max-w-md">
-          <span className="text-sm text-[var(--nx-muted)]">Mode</span>
-          <select
-            className="mt-1 flex h-11 w-full rounded-md border border-[var(--nx-line)] bg-white/80 px-3"
-            value={mode}
-            onChange={(e) => setMode(e.target.value as StorageMode)}
-          >
-            <option value="local_only">Local only</option>
-            <option value="local_replica">Local + secondary backup path</option>
-            <option value="hybrid">Hybrid (local primary + online flag)</option>
-            <option value="online_primary">Online primary (Slice 2 stub)</option>
-          </select>
-        </label>
-
-        <label className="block max-w-xl">
-          <span className="text-sm text-[var(--nx-muted)]">Secondary SQLite path</span>
+      <form
+        className="mt-8"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void run(async () => {
+            const r = await api.updateStorage({ mode: "local_replica", secondaryPath: path.trim() });
+            setStorage(r.storage);
+            await backupNow();
+          });
+        }}
+      >
+        <label className="block text-sm font-medium">
+          Save the backup to
           <Input
-            className="mt-1"
-            placeholder="/path/to/backup.sqlite"
-            value={secondaryPath}
-            onChange={(e) => setSecondaryPath(e.target.value)}
+            className="mt-1.5"
+            placeholder="/Volumes/USB/nxpayment-backup.sqlite"
+            value={path}
+            disabled={!storage}
+            onChange={(e) => setPath(e.target.value)}
+            required
           />
         </label>
-
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={onlineEnabled}
-            onChange={(e) => setOnlineEnabled(e.target.checked)}
-          />
-          Enable online / hybrid flag
-        </label>
-
-        <label className="block max-w-xl">
-          <span className="text-sm text-[var(--nx-muted)]">
-            Online connection string (encrypted; leave blank to keep existing)
-          </span>
-          <Input
-            className="mt-1"
-            type="password"
-            autoComplete="off"
-            placeholder="postgres://…"
-            value={onlineConn}
-            onChange={(e) => setOnlineConn(e.target.value)}
-          />
-        </label>
-
-        <div className="flex flex-wrap gap-3">
-          <Button type="button" onClick={save}>
-            Save
-          </Button>
-          <Button type="button" variant="outline" onClick={backup}>
-            Run secondary backup now
-          </Button>
+        <p className="mt-1.5 text-xs text-[var(--nx-muted)]">
+          A full path on this computer that ends in .sqlite. The copy holds customer phone numbers, so keep
+          the drive safe.
+        </p>
+        <div className="mt-4 flex flex-wrap gap-3">
+          <Button disabled={busy || !storage}>{on ? "Save and back up now" : "Turn on backup"}</Button>
+          {on && (
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => {
+                if (!window.confirm("Stop making backups? Existing copies stay where they are.")) return;
+                void run(async () => {
+                  setStorage((await api.updateStorage({ mode: "local_only" })).storage);
+                  setMsg("Backups are off.");
+                });
+              }}
+            >
+              Turn off
+            </Button>
+          )}
         </div>
-      </div>
+      </form>
 
       {storage && (
-        <dl className="mt-10 grid max-w-2xl gap-3 text-sm sm:grid-cols-2">
-          <Status label="Primary path" value={storage.primaryPath} />
-          <Status
-            label="Primary size"
-            value={
-              storage.primarySizeBytes != null
-                ? `${Math.round(storage.primarySizeBytes / 1024)} KB`
-                : "—"
-            }
-          />
-          <Status label="Online status" value={storage.onlinePrimaryStatus} />
-          <Status
-            label="Online configured"
-            value={storage.onlineConnectionConfigured ? "yes" : "no"}
-          />
-          <Status label="Last backup" value={storage.lastBackupAt ?? "—"} />
-          <Status label="Backup error" value={storage.lastBackupError ?? "—"} />
+        <dl className="mt-10 grid gap-4 text-sm">
+          <Row label="Status">
+            {on ? `On. A new copy every ${minutes} minutes, plus one for each of the last 7 days.` : "Off"}
+          </Row>
+          <Row label="Last good backup">
+            {storage.lastBackupAt ? formatDateTime(storage.lastBackupAt) : "None yet"}
+            {size(storage.secondarySizeBytes)}
+          </Row>
+          <Row label="Live file">
+            {storage.primaryPath}
+            {size(storage.primarySizeBytes)}
+          </Row>
+          {storage.dailyCopies.length > 0 && (
+            <Row label="Daily copies">
+              {storage.dailyCopies.map((f) => (
+                <span key={f} className="block">
+                  {f}
+                </span>
+              ))}
+            </Row>
+          )}
+          <Row label="Encryption key">
+            This backup does not include the key file next to the database. Copy that file, or SECRETS_KEY, with
+            the database. Restoring on a new computer without the key cannot read Gmail, WhatsApp or webhook
+            secrets.
+          </Row>
+          <Row label="To restore">
+            Stop NXPayment, then run <code>npm run restore -- /path/to/backup.sqlite</code> in its folder. The
+            current data is kept beside it.
+          </Row>
         </dl>
-      )}
-      {storage?.sliceNote && (
-        <p className="mt-4 max-w-2xl text-sm text-[var(--nx-muted)]">{storage.sliceNote}</p>
-      )}
-      {storage?.conflictPolicy && (
-        <p className="mt-3 max-w-2xl text-xs text-[var(--nx-muted)]">
-          Conflict policy: {storage.conflictPolicy}
-        </p>
       )}
     </div>
   );
 }
 
-function Status({ label, value }: { label: string; value: string }) {
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div>
       <dt className="text-xs uppercase tracking-wider text-[var(--nx-muted)]">{label}</dt>
-      <dd className="mt-1 break-all font-medium">{value}</dd>
+      <dd className="mt-1 break-all">{children}</dd>
     </div>
   );
 }

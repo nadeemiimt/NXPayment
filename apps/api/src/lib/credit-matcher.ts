@@ -5,6 +5,8 @@ export interface MatchCredit {
   amountPaise: number;
   observedAt: string;
   utr: string | null;
+  /** NX code copied from the UPI note, when the alert includes one. */
+  payCode?: string | null;
 }
 
 export interface MatchPayment {
@@ -13,6 +15,7 @@ export interface MatchPayment {
   status: string;
   createdAt: string;
   expiresAt: string;
+  payCode?: string | null;
 }
 
 /** A customer can pay a QR after it closed, and alerts can be slow. */
@@ -28,6 +31,7 @@ export function findClaimants<P extends MatchPayment>(credit: MatchCredit, payme
   return payments.filter(
     (p) =>
       p.amountPaise === credit.amountPaise &&
+      (!credit.payCode || p.payCode === credit.payCode) &&
       ms(p.createdAt) <= at + CLOCK_SKEW_MS &&
       ms(p.expiresAt) + LATE_WINDOW_MS >= at
   );

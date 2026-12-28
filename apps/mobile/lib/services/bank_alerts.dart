@@ -3,8 +3,8 @@ import 'dart:io' show Platform;
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
-/// Controls the Android service that sends bank messages to the shop's API.
-/// iPhones do not let an app read SMS, so the shop uses Gmail alerts there.
+/// Turns the Android bank-SMS reader on for the login from Devices.
+/// iPhones cannot read SMS, so those shops use Gmail instead.
 class BankAlerts {
   static const _channel = MethodChannel('nxpayment/bank_alerts');
 
@@ -15,23 +15,21 @@ class BankAlerts {
     return (paired: s!['paired']!, hasAccess: s['hasAccess']!);
   }
 
-  /// Saves the key only after the shop's API accepts it. Returns the phone's name.
-  static Future<String> pair(String apiUrl, String deviceKey) async {
-    final res = await http.get(
-      Uri.parse('$apiUrl/api/observer/status'),
-      headers: {'Authorization': 'Bearer $deviceKey'},
-    ).timeout(const Duration(seconds: 10));
+  /// Checks the shop accepts this login, then asks Android to read bank SMS.
+  static Future<void> enable(String apiUrl, String token) async {
+    final res = await http
+        .get(Uri.parse('$apiUrl/api/merchant/sms'), headers: {'Authorization': 'Bearer $token'})
+        .timeout(const Duration(seconds: 10));
     if (res.statusCode == 401) {
-      throw const FormatException('That key is not valid. Add this phone again in Setup.');
+      throw const FormatException('Log in again, then turn bank SMS back on.');
     }
     if (res.statusCode != 200) {
-      throw FormatException('The shop did not accept the key (HTTP ${res.statusCode}).');
+      throw FormatException('The shop did not accept this phone (HTTP ${res.statusCode}).');
     }
-    await _channel.invokeMethod('pair', {'apiUrl': apiUrl, 'deviceKey': deviceKey});
-    return (jsonDecode(res.body) as Map<String, dynamic>)['name'] as String;
+    await _channel.invokeMethod('enable', {'apiUrl': apiUrl, 'token': token});
+    jsonDecode(res.body);
   }
 
-  static Future<void> setApiUrl(String url) => _channel.invokeMethod('setApiUrl', url);
-  static Future<void> unpair() => _channel.invokeMethod('unpair');
+  static Future<void> disable() => _channel.invokeMethod('disable');
   static Future<void> openAccessSettings() => _channel.invokeMethod('openAccessSettings');
 }

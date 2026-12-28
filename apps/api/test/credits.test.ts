@@ -4,7 +4,7 @@ import { listAlerts } from "../src/services/alerts.js";
 import { updateAutoConfirmSettings } from "../src/services/auto-confirm-settings.js";
 import { confirmPayment, getPendingWithAssists, recordCredit, type CreditInput } from "../src/services/credits.js";
 import { createPayment, expireDuePayments, getPayment, merchantConfirm, merchantReject } from "../src/services/payments.js";
-import { recordTillSale } from "../src/services/till.js";
+import { getDb } from "../src/db/schema.js";
 import { freshDb, minutesAgo, setPayment } from "./helpers.js";
 
 const AMOUNT = 24000;
@@ -156,8 +156,25 @@ describe("auto-confirm", () => {
     assert.equal(status(next.id), "SUCCESS");
   });
 
+  it("uses the note code when two payments have the same amount", async () => {
+    const a = await pay();
+    const b = await pay();
+    const code = getPayment(a.id)!.payCode!;
+    await credit({ payCode: code });
+    assert.deepEqual([status(a.id), status(b.id)], ["SUCCESS", "ACTIVE"]);
+  });
+
+  it("does not auto-confirm when the note names a different payment", async () => {
+    const a = await pay();
+    const b = await pay();
+    const { credit: c } = await credit({ payCode: "NXZZZZZZZ2" });
+    assert.deepEqual([status(a.id), status(b.id)], ["ACTIVE", "ACTIVE"]);
+    assert.equal(c.outcome, "review");
+  });
+
   it("ignores cash sales when matching", async () => {
-    await recordTillSale({ amountPaise: AMOUNT, method: "cash" });
+    const cash = await pay();
+    getDb().prepare(`UPDATE payments SET method = 'cash' WHERE id = ?`).run(cash.id);
     const p = await pay();
     await credit();
     assert.equal(status(p.id), "SUCCESS");

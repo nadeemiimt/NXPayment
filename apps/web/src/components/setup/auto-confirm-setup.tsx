@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type AutoConfirmStatus } from "@/lib/api";
 import { ToggleRow } from "@/components/setup/fields";
 import { BankAlerts } from "@/components/setup/bank-alerts";
-import { SecretForm } from "@/components/setup/secret-form";
 import { WhatsAppSetup } from "@/components/setup/whatsapp-setup";
 
 /** Runs a change, shows its result, and reports whether it worked. */
@@ -100,21 +99,6 @@ export function AutoConfirmSetup() {
                 checked={status.settings.hideNxChrome}
                 onChange={(on) => set({ hideNxChrome: on })}
               />
-              <details className="rounded-md border border-[var(--nx-mist)] px-3 py-3 text-sm">
-                <summary className="cursor-pointer font-medium">
-                  Webhook signing secret
-                  {status.webhookSecret.last4 && (
-                    <span className="ml-2 font-normal text-[var(--nx-muted)]">
-                      saved, ends in {status.webhookSecret.last4}
-                    </span>
-                  )}
-                </summary>
-                <SecretForm
-                  fields={[{ name: "secret", label: "New secret (16 characters or more)", secret: true }]}
-                  submitLabel="Replace secret"
-                  onSubmit={(v) => run(() => api.saveWebhookSecret(v.secret!), "Webhook secret replaced.")}
-                />
-              </details>
             </div>
           </section>
         </>

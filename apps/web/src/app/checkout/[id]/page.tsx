@@ -8,10 +8,11 @@ import { SiteHeader } from "@/components/site-header";
 import { NxAtmosphere } from "@/components/nx-atmosphere";
 import { NxLogo } from "@/components/nx-logo";
 import { Button } from "@/components/ui/button";
+import { api, type ApiError, type Payment, type PaymentStatus } from "@/lib/api";
+import { usePoll } from "@/lib/use-poll";
+import { copyText, formatDateTime, formatInr } from "@/lib/utils";
 import { UpiAppButtons } from "@/components/upi-app-buttons";
-import { useStorefront } from "@/lib/use-storefront";
-import { api, type Payment, type PaymentStatus } from "@/lib/api";
-import { formatInr } from "@/lib/utils";
+import type { CheckoutConfig } from "@/lib/api";
 
 const TERMINAL: PaymentStatus[] = ["SUCCESS", "FAILED", "EXPIRED", "CANCELLED"];
 
@@ -51,11 +52,15 @@ function statusCopy(status: PaymentStatus): { title: string; body: string } {
 
 export default function CheckoutStatusPage() {
   const params = useParams<{ id: string }>();
-  const { loaded, ownBrand } = useStorefront();
   const [payment, setPayment] = useState<Payment | null>(null);
+  const [config, setConfig] = useState<CheckoutConfig | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
   const [qrSize, setQrSize] = useState(220);
+
+  useEffect(() => {
+    api.checkoutConfig().then(setConfig).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     const update = () => {
@@ -67,43 +72,40 @@ export default function CheckoutStatusPage() {
     return () => window.removeEventListener("resize", update);
   }, []);
 
-  useEffect(() => {
-    let alive = true;
-    const tick = async () => {
+  usePoll(
+    async () => {
       try {
         const { payment: p } = await api.getPayment(params.id);
-        if (alive) setPayment(p);
+        setPayment(p);
+        setError(null);
+        return TERMINAL.includes(p.status);
       } catch (err) {
-        if (alive) setError(err instanceof Error ? err.message : "Failed to load");
+        setError((err as Error).message);
+        return (err as ApiError).status === 404;
       }
-    };
-    tick();
-    const poll = setInterval(tick, 1500);
+    },
+    1500,
+    params.id
+  );
+
+  const finished = !!payment && TERMINAL.includes(payment.status);
+  useEffect(() => {
+    if (finished) return;
     const clock = setInterval(() => setNow(Date.now()), 1000);
-    return () => {
-      alive = false;
-      clearInterval(poll);
-      clearInterval(clock);
-    };
-  }, [params.id]);
+    return () => clearInterval(clock);
+  }, [finished]);
 
   const remainingMs = useMemo(() => {
     if (!payment) return 0;
     return Math.max(0, new Date(payment.expiresAt).getTime() - now);
   }, [payment, now]);
 
-  const header = (
-    <div className={loaded ? undefined : "invisible"}>
-      <SiteHeader tone="minimal" shop={ownBrand} />
-    </div>
-  );
-
-  if (error) {
+  if (error && !payment) {
     return (
       <main className="relative min-h-screen overflow-x-hidden">
         <NxAtmosphere />
         <div className="relative z-10">
-          {header}
+          <SiteHeader tone="minimal" />
           <p className="px-4 text-[#9B2C2C] sm:px-5">{error}</p>
         </div>
       </main>
@@ -115,7 +117,7 @@ export default function CheckoutStatusPage() {
       <main className="relative min-h-screen overflow-x-hidden">
         <NxAtmosphere />
         <div className="relative z-10">
-          {header}
+          <SiteHeader tone="minimal" />
           <p className="px-4 text-[var(--nx-muted)] sm:px-5">Loading checkout…</p>
         </div>
       </main>
@@ -129,9 +131,14 @@ export default function CheckoutStatusPage() {
     <main className="relative min-h-screen overflow-x-hidden">
       <NxAtmosphere />
       <div className="relative z-10">
-        {header}
+        <SiteHeader
+          tone="minimal"
+          shop={
+            config?.hideNxChrome ? { brandName: config.brandName, logoUrl: config.logoUrl ?? null } : null
+          }
+        />
         <div className="mx-auto max-w-lg px-4 pb-20 sm:px-5">
-          {loaded && !ownBrand && (
+          {!config?.hideNxChrome && (
             <div className="nx-rise mb-4 flex items-center gap-3">
               <NxLogo size={36} />
               <p className="text-xs font-medium uppercase tracking-[0.2em] text-[var(--nx-accent)] sm:text-sm">
@@ -150,10 +157,11 @@ export default function CheckoutStatusPage() {
           <div className="nx-rise mt-6 border-t border-[var(--nx-line)] pt-6 sm:mt-8">
             <h2 className="font-display text-xl sm:text-2xl">{copy.title}</h2>
             <p className="mt-2 text-sm text-[var(--nx-muted)]">{copy.body}</p>
+            {error && <p className="mt-2 text-sm text-[#9B2C2C]">Reconnecting to the shop…</p>}
 
             {waiting && (
               <>
-                <div className="nx-rise mt-6 flex justify-center rounded-xl bg-[var(--nx-mist)]/80 p-4 sm:p-6">
+                <div className="mt-6 flex justify-center rounded-xl bg-[var(--nx-mist)] p-4 sm:p-6">
                   <QRCodeSVG
                     value={payment.upiUri}
                     size={qrSize}
@@ -162,7 +170,6 @@ export default function CheckoutStatusPage() {
                     className="max-w-full"
                   />
                 </div>
-                <UpiAppButtons upiUri={payment.upiUri} />
                 <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
                   <Button asChild className="min-h-12 flex-1">
                     <a href={payment.upiUri}>Open UPI app</a>
@@ -170,11 +177,12 @@ export default function CheckoutStatusPage() {
                   <Button
                     variant="outline"
                     className="min-h-12 flex-1"
-                    onClick={() => navigator.clipboard.writeText(payment.upiUri)}
+                    onClick={() => copyText(payment.upiUri)}
                   >
                     Copy UPI link
                   </Button>
                 </div>
+                <UpiAppButtons upiUri={payment.upiUri} />
                 <div className="mt-6 flex items-center gap-3 text-sm text-[var(--nx-muted)]">
                   <span className="nx-wait-dot inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--nx-accent)]" />
                   Waiting for merchant to confirm this amount
@@ -186,11 +194,11 @@ export default function CheckoutStatusPage() {
             )}
 
             {payment.status === "SUCCESS" && (
-              <div className="mt-6 rounded-xl bg-[var(--nx-mist)]/80 px-4 py-5 text-center">
+              <div className="mt-6 rounded-xl bg-[var(--nx-mist)] px-4 py-5 text-center">
                 <p className="font-display text-3xl text-[var(--nx-accent)]">Success</p>
                 <p className="mt-1 text-sm text-[var(--nx-muted)]">
                   Confirmed{" "}
-                  {payment.confirmedAt ? new Date(payment.confirmedAt).toLocaleString() : ""}
+                  {payment.confirmedAt ? formatDateTime(payment.confirmedAt) : ""}
                 </p>
               </div>
             )}

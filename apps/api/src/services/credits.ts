@@ -12,7 +12,7 @@ import {
 } from "../lib/credit-matcher.js";
 import { pushAlert } from "./alerts.js";
 import { getAutoConfirmSettings } from "./auto-confirm-settings.js";
-import { getPayment, listPendingConfirms, merchantConfirm } from "./payments.js";
+import { listPendingConfirms, merchantConfirm } from "./payments.js";
 
 /**
  * recorded: seen, waiting for a person or unrelated to any payment
@@ -37,8 +37,16 @@ export interface CreditInput {
   source: string;
   note?: string | null;
   externalId?: string;
+  payCode?: string | null;
   /** Only trusted sources may confirm a payment without a person. */
   trusted: boolean;
+}
+
+export class CreditError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CreditError";
+  }
 }
 
 interface CreditRow {
@@ -50,6 +58,7 @@ interface CreditRow {
   payer: string | null;
   outcome: CreditOutcome;
   matched_payment_id: string | null;
+  pay_code: string | null;
 }
 
 function toCredit(row: CreditRow): Credit {
@@ -62,6 +71,7 @@ function toCredit(row: CreditRow): Credit {
     payer: row.payer,
     outcome: row.outcome,
     paymentId: row.matched_payment_id,
+    payCode: row.pay_code,
   };
 }
 
@@ -82,7 +92,8 @@ export function listCredits(limit = 20): Credit[] {
 function unlinkedPayments(amountPaise: number): MatchPayment[] {
   return getDb()
     .prepare(
-      `SELECT id, amount_paise AS amountPaise, status, created_at AS createdAt, expires_at AS expiresAt
+      `SELECT id, amount_paise AS amountPaise, status, created_at AS createdAt, expires_at AS expiresAt,
+              pay_code AS payCode
        FROM payments p
        WHERE amount_paise = ? AND method = 'upi'
          AND NOT EXISTS (SELECT 1 FROM observed_credits c WHERE c.matched_payment_id = p.id)`
@@ -118,11 +129,29 @@ function findRepeat(input: CreditInput, utr: string | null): Credit | null {
   const row = getDb()
     .prepare(
       `SELECT * FROM observed_credits
-       WHERE (external_id IS NOT NULL AND external_id = ?) OR (utr = ? AND amount_paise = ?)
+       WHERE (external_id IS NOT NULL AND external_id = ?)
+          OR (utr IS NOT NULL AND utr = ?)
        LIMIT 1`
     )
-    .get(input.externalId ?? null, utr, input.amountPaise) as CreditRow | undefined;
+    .get(input.externalId ?? null, utr) as CreditRow | undefined;
   return row ? toCredit(row) : null;
+}
+
+/** Links a credit to a payment inside the confirm transaction. */
+export function claimCredit(creditId: string, paymentId: string, amountPaise: number): void {
+  const row = getDb()
+    .prepare(`SELECT amount_paise, matched_payment_id FROM observed_credits WHERE id = ?`)
+    .get(creditId) as { amount_paise: number; matched_payment_id: string | null } | undefined;
+  if (!row) throw new CreditError("That credit is already used or is for a different amount.");
+  if (row.amount_paise !== amountPaise) {
+    throw new CreditError("That credit is for a different amount.");
+  }
+  if (row.matched_payment_id && row.matched_payment_id !== paymentId) {
+    throw new CreditError("That credit is already used. It paid for another sale.");
+  }
+  getDb()
+    .prepare(`UPDATE observed_credits SET matched_payment_id = ?, outcome = 'confirmed' WHERE id = ?`)
+    .run(paymentId, creditId);
 }
 
 /**
@@ -136,7 +165,12 @@ export async function recordCredit(
 ): Promise<{ credit: Credit; repeated: boolean }> {
   const utr = input.utr?.replace(/\s+/g, "").toUpperCase() || null;
   const repeat = findRepeat(input, utr);
-  if (repeat) return { credit: repeat, repeated: true };
+  if (repeat) {
+    if (input.source === "manual" && utr) {
+      throw new CreditError(`Bank reference ${utr} was already logged.`);
+    }
+    return { credit: repeat, repeated: true };
+  }
 
   const now = new Date();
   const seen = input.observedAt ? new Date(input.observedAt) : now;
@@ -145,8 +179,8 @@ export async function recordCredit(
   getDb()
     .prepare(
       `INSERT INTO observed_credits
-         (id, amount_paise, observed_at, utr, source, payer, note, external_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         (id, amount_paise, observed_at, utr, source, payer, note, external_id, pay_code, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       id,
@@ -157,6 +191,7 @@ export async function recordCredit(
       input.payer ?? null,
       input.note ?? null,
       input.externalId ?? null,
+      input.payCode ?? null,
       now.toISOString()
     );
 
@@ -173,7 +208,8 @@ function repeatsEarlierMoney(nearby: Credit[], payment: MatchPayment): boolean {
 }
 
 async function settle(credit: Credit, trusted: boolean): Promise<void> {
-  const claimants = findClaimants(credit, unlinkedPayments(credit.amountPaise));
+  const pool = unlinkedPayments(credit.amountPaise);
+  const claimants = findClaimants(credit, pool);
   const nearby = nearbyCredits(credit);
   if (nearby.some((c) => c.paymentId) && !claimants.some(isOpen)) {
     return setOutcome(credit.id, "duplicate");
@@ -186,6 +222,17 @@ async function settle(credit: Credit, trusted: boolean): Promise<void> {
     if (nearby.some((c) => c.outcome === "review")) return;
     pushAlert({ kind, severity: "warning", title, body, paymentId });
   };
+
+  if (credit.payCode && claimants.length === 0) {
+    const waiting = pool.filter(isOpen);
+    if (!waiting.length) return;
+    return askMerchant(
+      "credit_review",
+      `${amount} received, but the note does not match`,
+      "The bank message names a different payment, so nothing was confirmed. Use Mark as paid only if you can see the money.",
+      waiting.length === 1 ? waiting[0]!.id : undefined
+    );
+  }
 
   if (claimants.length > 1) {
     return askMerchant(
@@ -214,7 +261,7 @@ async function settle(credit: Credit, trusted: boolean): Promise<void> {
     return askMerchant(
       "credit_late",
       `${amount} arrived after the payment closed`,
-      `The payment is ${only.status.toLowerCase()}. Check your bank app before you hand over goods or send the money back.`,
+      `The payment is ${only.status.toLowerCase()}. If the money is in your bank app, use Mark as paid on the Payments page.`,
       only.id
     );
   }
@@ -232,22 +279,28 @@ async function settle(credit: Credit, trusted: boolean): Promise<void> {
   });
 }
 
-/** Confirms a payment, by hand or automatically, and links the credit that proves it. */
+/** Confirms a payment, by hand or automatically. A credit is linked inside that same save. */
 export async function confirmPayment(paymentId: string, creditId?: string): Promise<PaymentDto> {
-  if (!creditId) return merchantConfirm(paymentId);
+  return merchantConfirm(paymentId, creditId ? { creditId } : {});
+}
 
-  const credit = getCredit(creditId);
-  const payment = getPayment(paymentId);
-  if (!credit || credit.paymentId || credit.amountPaise !== payment?.amountPaise) {
-    throw new Error("That credit is already used or is for a different amount. Refresh and try again.");
-  }
-  setOutcome(credit.id, "confirmed", paymentId);
-  try {
-    return await merchantConfirm(paymentId);
-  } catch (err) {
-    if (getPayment(paymentId)?.status !== "SUCCESS") setOutcome(credit.id, credit.outcome);
-    throw err;
-  }
+/** A person typed a credit in. A repeated bank reference is refused. */
+export async function recordObservedCredit(input: {
+  amountPaise: number;
+  observedAt?: string;
+  utr?: string | null;
+  source?: string | null;
+  note?: string | null;
+}): Promise<Credit> {
+  const { credit } = await recordCredit({
+    amountPaise: input.amountPaise,
+    observedAt: input.observedAt,
+    utr: input.utr,
+    note: input.note,
+    source: input.source || "manual",
+    trusted: false,
+  });
+  return credit;
 }
 
 export interface ConfirmAssist {

@@ -15,15 +15,11 @@ class MainActivity : FlutterActivity() {
           "status" -> result.success(
             mapOf("paired" to (Pairing.load(this) != null), "hasAccess" to hasNotificationAccess())
           )
-          "pair" -> {
-            Pairing.save(this, call.argument<String>("apiUrl")!!, call.argument<String>("deviceKey")!!)
+          "enable" -> {
+            Pairing.save(this, call.argument<String>("apiUrl")!!, call.argument<String>("token")!!)
             result.success(null)
           }
-          "setApiUrl" -> {
-            Pairing.load(this)?.let { Pairing.save(this, call.arguments as String, it.deviceKey) }
-            result.success(null)
-          }
-          "unpair" -> {
+          "disable" -> {
             Pairing.clear(this)
             result.success(null)
           }

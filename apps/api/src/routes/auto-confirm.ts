@@ -1,9 +1,13 @@
 import type { FastifyError, FastifyInstance } from "fastify";
 import { z } from "zod";
 import { config } from "../config.js";
+import { isViaLan } from "../lib/access.js";
+import { parseCreditAlert } from "../lib/credit-parser.js";
+import { phoneSourceTrust } from "../lib/credit-sources.js";
 import { countAlertsToReview, dismissAlerts, listAlerts } from "../services/alerts.js";
+import { listSessions, markReadingSms } from "../services/auth.js";
 import { getAutoConfirmSettings, updateAutoConfirmSettings } from "../services/auto-confirm-settings.js";
-import { listCredits } from "../services/credits.js";
+import { listCredits, recordCredit } from "../services/credits.js";
 import {
   checkGmail,
   disconnectGmail,
@@ -12,17 +16,19 @@ import {
   saveGoogleApp,
   startGmailConnect,
 } from "../services/gmail.js";
-import { listObserverDevices, pairObserverDevice, revokeObserverDevice } from "../services/observer-devices.js";
-import { secretStatus, setSecret } from "../services/secret-store.js";
-import { listTillSales, recordTillSale } from "../services/till.js";
+import { secretStatus } from "../services/secret-store.js";
 import { connectWhatsApp, disconnectWhatsApp, getWhatsAppStatus, invitePayment } from "../services/whatsapp.js";
 
 const secret = z.string().trim().min(4).max(2048);
 
+const STAFF = { config: { access: "staff" as const } };
+
 const setupStatus = () => ({
   settings: getAutoConfirmSettings(),
   gmail: getGmailStatus(),
-  phones: listObserverDevices(),
+  phones: listSessions()
+    .filter((s) => s.smsLastSeenAt)
+    .map((s) => ({ id: s.id, name: s.label, lastSeenAt: s.smsLastSeenAt })),
   whatsapp: getWhatsAppStatus(),
   webhookSecret: secretStatus("WEBHOOK_SECRET"),
 });
@@ -54,9 +60,9 @@ export async function autoConfirmRoutes(app: FastifyInstance) {
     });
   });
 
-  app.get("/api/merchant/auto-confirm", async () => setupStatus());
+  app.get("/api/merchant/matching", async () => setupStatus());
 
-  app.put("/api/merchant/auto-confirm", async (req) => {
+  app.put("/api/merchant/matching", async (req) => {
     const body = z
       .object({
         autoConfirm: z.boolean(),
@@ -69,12 +75,6 @@ export async function autoConfirmRoutes(app: FastifyInstance) {
       .strict()
       .parse(req.body);
     updateAutoConfirmSettings(body);
-    return setupStatus();
-  });
-
-  app.put("/api/merchant/webhook-secret", async (req) => {
-    const { secret: value } = z.object({ secret: z.string().trim().min(16).max(256) }).parse(req.body);
-    setSecret("WEBHOOK_SECRET", value);
     return setupStatus();
   });
 
@@ -94,9 +94,15 @@ export async function autoConfirmRoutes(app: FastifyInstance) {
     return setupStatus();
   });
 
-  app.post("/api/merchant/gmail/connect", async (req) =>
-    startGmailConnect(httpOrigin(req.headers.origin) ?? config.webUrl)
-  );
+  app.post("/api/merchant/gmail/connect", async (req, reply) => {
+    if (isViaLan(req)) {
+      return reply.code(403).send({
+        error: "local_only",
+        message: "Connect Gmail on the computer that runs NXPayment.",
+      });
+    }
+    return startGmailConnect(httpOrigin(req.headers.origin) ?? config.webUrl);
+  });
 
   app.post("/api/merchant/gmail/disconnect", async () => {
     await disconnectGmail();
@@ -108,16 +114,37 @@ export async function autoConfirmRoutes(app: FastifyInstance) {
     return setupStatus();
   });
 
-  /* Phones that read bank SMS */
-  app.post("/api/merchant/phones", async (req, reply) => {
-    const { name } = z.object({ name: z.string().trim().min(1).max(40) }).parse(req.body);
-    return reply.code(201).header("Cache-Control", "no-store").send(pairObserverDevice(name));
+  /* A logged-in phone posts bank SMS here. The login is the one from Devices. */
+  app.get("/api/merchant/sms", STAFF, async (req) => {
+    markReadingSms(req.session!.id);
+    return { ok: true, name: req.session!.label, autoConfirm: getAutoConfirmSettings().autoConfirm };
   });
 
-  app.delete("/api/merchant/phones/:id", async (req, reply) => {
-    const { id } = req.params as { id: string };
-    if (!revokeObserverDevice(id)) return reply.code(404).send({ error: "not_found" });
-    return setupStatus();
+  app.post("/api/merchant/sms", STAFF, async (req, reply) => {
+    const parsed = z
+      .object({
+        app: z.string().max(200),
+        sender: z.string().max(200).default(""),
+        text: z.string().max(4000),
+        postedAt: z.number().int().positive(),
+        sentAt: z.number().int().positive(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: "invalid_body" });
+    markReadingSms(req.session!.id);
+    const { app: packageName, sender, text, postedAt, sentAt } = parsed.data;
+    const trust = phoneSourceTrust(packageName, sender, getAutoConfirmSettings().trustedSenders);
+    const credit = trust === "ignore" ? null : parseCreditAlert(text);
+    if (!credit) return { status: "ignored" };
+    const age = Math.max(0, sentAt - postedAt);
+    const result = await recordCredit({
+      ...credit,
+      observedAt: new Date(Date.now() - age).toISOString(),
+      source: `phone:${req.session!.label}`,
+      externalId: `phone:${req.session!.id}:${packageName}:${postedAt}:${credit.amountPaise}`,
+      trusted: trust === "trusted",
+    });
+    return { status: result.repeated ? "repeated" : result.credit.outcome };
   });
 
   /* WhatsApp */
@@ -139,33 +166,18 @@ export async function autoConfirmRoutes(app: FastifyInstance) {
     return setupStatus();
   });
 
-  app.post("/api/merchant/payments/:id/whatsapp", async (req) => {
+  app.post("/api/merchant/payments/:id/whatsapp", STAFF, async (req) => {
     const { id } = req.params as { id: string };
     const { phone } = z.object({ phone: z.string().max(24) }).parse(req.body);
     return invitePayment(id, phone);
   });
 
   /* Alerts */
-  app.get("/api/merchant/alerts", async () => ({ alerts: listAlerts(), toReview: countAlertsToReview() }));
+  app.get("/api/merchant/alerts", STAFF, async () => ({ alerts: listAlerts(), toReview: countAlertsToReview() }));
 
-  app.post("/api/merchant/alerts/dismiss", async (req) => {
+  app.post("/api/merchant/alerts/dismiss", STAFF, async (req) => {
     const { id } = z.object({ id: z.string().optional() }).parse(req.body ?? {});
     dismissAlerts(id);
     return { alerts: listAlerts(), toReview: countAlertsToReview() };
-  });
-
-  /* Till */
-  app.get("/api/merchant/till", async () => ({ sales: listTillSales() }));
-
-  app.post("/api/merchant/till", async (req, reply) => {
-    const body = z
-      .object({
-        amountPaise: z.number().int().positive().max(100_000_000_00),
-        method: z.enum(["cash", "card_counter"]),
-        note: z.string().max(256).optional(),
-        idempotencyKey: z.string().min(8).max(128).optional(),
-      })
-      .parse(req.body);
-    return reply.code(201).send({ payment: await recordTillSale(body) });
   });
 }

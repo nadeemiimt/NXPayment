@@ -8,9 +8,9 @@ import {
   chartSuccessTrend,
   exportCsv,
   getReportTotals,
-  gstJsonExport,
   resolvePeriod,
 } from "../services/reports.js";
+import { getTally } from "../services/payments.js";
 import { getActiveShop } from "../services/shops.js";
 
 const gstUpdateSchema = z.object({
@@ -28,6 +28,7 @@ function shopFromQuery(q: { shopId?: string }): string | null {
 }
 
 export async function reportRoutes(app: FastifyInstance) {
+
   app.get("/api/merchant/gst-settings", async () => {
     return { gst: getGstSettings() };
   });
@@ -72,6 +73,12 @@ export async function reportRoutes(app: FastifyInstance) {
     return { totals, charts, gst: getGstSettings() };
   });
 
+  app.get("/api/reports/tally", async (req) => {
+    const q = req.query as { from?: string; to?: string; shopId?: string };
+    const from = q.from ?? new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+    return { tally: getTally(from, q.to ?? new Date().toISOString(), shopFromQuery(q)) };
+  });
+
   app.get("/api/merchant/reports/csv", async (req, reply) => {
     const q = req.query as {
       period?: string;
@@ -102,14 +109,6 @@ export async function reportRoutes(app: FastifyInstance) {
       .header("Content-Type", "text/csv; charset=utf-8")
       .header("Content-Disposition", 'attachment; filename="nxpayment-report.csv"')
       .send(csv);
-  });
-
-  app.get("/api/reports/gst-export", async (req) => {
-    const q = req.query as { from?: string; to?: string; shopId?: string };
-    const to = q.to ?? new Date().toISOString();
-    const from =
-      q.from ?? new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
-    return gstJsonExport({ from, to, shopId: shopFromQuery(q) });
   });
 
   app.get("/api/merchant/insights", async (req) => {

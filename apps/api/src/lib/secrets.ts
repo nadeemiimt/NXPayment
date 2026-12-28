@@ -70,7 +70,7 @@ export function decryptSecret(packed: string): string {
   const salt = isCurrent ? MERCHANT_SALT : LEGACY_SALT;
   const materials = new Set([
     ...(isCurrent ? [currentKeyMaterial()] : []),
-    config.adminToken,
+    ...(config.legacyAdminToken ? [config.legacyAdminToken] : []),
     ...(config.secretsKey ? [config.secretsKey] : []),
     ...OLD_DEFAULT_KEYS,
   ]);

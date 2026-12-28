@@ -6,7 +6,6 @@ import {
 } from "../services/agent-keys.js";
 import {
   SameAmountInProgressError,
-  agentConfirmPayment,
   agentCreatePayment,
   agentGetPayment,
   agentListCatalog,
@@ -19,12 +18,7 @@ function authOrReply(req: FastifyRequest, reply: FastifyReply) {
     return authenticateAgentBearer(req.headers.authorization);
   } catch (err) {
     if (err instanceof AgentAuthError) {
-      const status =
-        err.code === "agents_disabled"
-          ? 403
-          : err.code === "missing_key"
-            ? 401
-            : 401;
+      const status = err.code === "agents_disabled" ? 403 : 401;
       reply.code(status).send({ error: err.code, message: err.message });
       return null;
     }
@@ -83,7 +77,8 @@ export async function agentRoutes(app: FastifyInstance) {
   });
 
   app.post("/api/agent/v1/payments", async (req, reply) => {
-    if (!authOrReply(req, reply)) return;
+    const auth = authOrReply(req, reply);
+    if (!auth) return;
     const parsed = z
       .object({
         amountPaise: z.number().int().positive().optional(),
@@ -106,14 +101,13 @@ export async function agentRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: "invalid_body", details: parsed.error.flatten() });
     }
     try {
-      const result = await agentCreatePayment(parsed.data);
+      const result = await agentCreatePayment({ ...parsed.data, agentKeyId: auth.keyId });
       return reply.code(201).send(result);
     } catch (err) {
       if (err instanceof SameAmountInProgressError) {
         return reply.code(409).send({
           error: err.code,
           message: err.message,
-          existing: err.existing,
           requireConfirmDuplicate: true,
         });
       }
@@ -123,22 +117,11 @@ export async function agentRoutes(app: FastifyInstance) {
   });
 
   app.get("/api/agent/v1/payments/:id", async (req, reply) => {
-    if (!authOrReply(req, reply)) return;
+    const auth = authOrReply(req, reply);
+    if (!auth) return;
     const { id } = req.params as { id: string };
-    const result = await agentGetPayment(id);
+    const result = await agentGetPayment(id, auth.keyId);
     if (!result) return reply.code(404).send({ error: "not_found" });
     return result;
-  });
-
-  app.post("/api/agent/v1/payments/:id/confirm", async (req, reply) => {
-    if (!authOrReply(req, reply)) return;
-    const { id } = req.params as { id: string };
-    try {
-      const payment = await agentConfirmPayment(id);
-      return { payment };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      return reply.code(400).send({ error: "confirm_failed", message });
-    }
   });
 }

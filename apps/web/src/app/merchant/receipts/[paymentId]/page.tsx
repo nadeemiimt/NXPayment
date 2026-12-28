@@ -3,15 +3,16 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { API_URL, api, type Receipt } from "@/lib/api";
-import { formatInr } from "@/lib/utils";
+import { api, type Receipt } from "@/lib/api";
+import { formatDateTime, formatInr } from "@/lib/utils";
+import { useRole } from "@/components/auth-gate";
 import { Button } from "@/components/ui/button";
 
 export default function ReceiptPrintPage() {
   const params = useParams<{ paymentId: string }>();
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [bridgeMsg, setBridgeMsg] = useState<string | null>(null);
+  const owner = useRole() === "owner";
 
   useEffect(() => {
     api
@@ -45,35 +46,26 @@ export default function ReceiptPrintPage() {
           Print
         </Button>
         <Button asChild type="button" variant="outline">
-          <a href={api.escposDownloadUrl(params.paymentId)}>Download ESC/POS</a>
+          <a href={api.escposDownloadUrl(params.paymentId)}>Download for thermal printer</a>
         </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={async () => {
-            const r = await api.bridgePrint(params.paymentId);
-            setBridgeMsg(r.bridge.message);
-          }}
-        >
-          Bridge print (stub)
+        <Button asChild variant="outline">
+          <Link href="/merchant">New payment</Link>
         </Button>
-        <Link href="/merchant/receipts" className="text-sm text-[var(--nx-muted)] underline">
-          Receipt settings
-        </Link>
+        {owner && (
+          <Link href="/merchant/receipts" className="text-sm text-[var(--nx-muted)] underline">
+            Receipt settings
+          </Link>
+        )}
       </div>
-      {bridgeMsg && (
-        <p className="no-print mb-4 text-sm text-[var(--nx-muted)]">{bridgeMsg}</p>
-      )}
-
       <article className={`receipt-sheet ${widthClass}`}>
         {receipt.headerText && <p className="receipt-center">{receipt.headerText}</p>}
         <h2 className="receipt-center receipt-shop">{receipt.shopName}</h2>
         <p className="receipt-center receipt-muted">{receipt.brandName}</p>
         <hr className="receipt-rule" />
         <p className="receipt-center">
-          {new Date(receipt.paymentAt).toLocaleString("en-IN")}
+          {formatDateTime(receipt.paymentAt)}
         </p>
-        <p>Status: {receipt.status}</p>
+        <p>{receipt.status === "SUCCESS" ? "PAID" : "NOT PAID"}</p>
         <p>Txn: {receipt.paymentId}</p>
         {receipt.merchantOrderId && <p>Order: {receipt.merchantOrderId}</p>}
         <hr className="receipt-rule" />
@@ -83,6 +75,12 @@ export default function ReceiptPrintPage() {
             <span>{line.amountPaise != null ? formatInr(line.amountPaise) : ""}</span>
           </div>
         ))}
+        {receipt.discountPaise > 0 && (
+          <div className="receipt-row">
+            <span>Points discount</span>
+            <span>-{formatInr(receipt.discountPaise)}</span>
+          </div>
+        )}
         {receipt.gst && (
           <>
             <hr className="receipt-rule" />
@@ -126,8 +124,8 @@ export default function ReceiptPrintPage() {
       </article>
 
       <p className="no-print mt-6 text-xs text-[var(--nx-muted)]">
-        Tip: in the print dialog, choose your USB/network thermal printer and disable headers/footers.
-        Paper width setting: {receipt.paperWidthMm}mm. API host {API_URL}.
+        In the print dialog, choose your thermal printer and turn off headers and footers. Paper width:{" "}
+        {receipt.paperWidthMm} mm.
       </p>
     </div>
   );

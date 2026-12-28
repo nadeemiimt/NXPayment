@@ -6,37 +6,17 @@ import {
   type BusinessType,
   type Location,
   type Shop,
-  type StaffRole,
 } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-function StaffRoleStub() {
-  const [role, setRole] = useState<StaffRole>("owner");
-  useEffect(() => {
-    api.getStaff().then((r) => setRole(r.staff.role)).catch(() => undefined);
-  }, []);
-  return (
-    <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
-      <span className="text-[var(--nx-muted)]">Staff role stub</span>
-      <select
-        className="h-9 rounded-md border border-[var(--nx-line)] bg-white/80 px-2"
-        value={role}
-        onChange={async (e) => {
-          const next = e.target.value as StaffRole;
-          const r = await api.setStaff(next);
-          setRole(r.staff.role);
-        }}
-      >
-        <option value="owner">Owner</option>
-        <option value="cashier">Cashier</option>
-      </select>
-      <span className="text-xs text-[var(--nx-muted)]">
-        Cashier can sell/confirm; cannot edit storage secrets or manage shops.
-      </span>
-    </div>
-  );
-}
+const TYPES: Record<BusinessType, string> = {
+  retail: "Retail",
+  restaurant: "Restaurant / café",
+  pharmacy: "Pharmacy",
+  mall_kiosk: "Mall kiosk",
+  supermarket: "Supermarket",
+};
 
 export default function ShopsPage() {
   const [shops, setShops] = useState<Shop[]>([]);
@@ -49,6 +29,7 @@ export default function ShopsPage() {
   const [minMargin, setMinMargin] = useState("0");
   const [underMode, setUnderMode] = useState<"warn" | "block">("warn");
   const [error, setError] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const r = await api.listShops();
@@ -72,34 +53,38 @@ export default function ShopsPage() {
     return () => window.removeEventListener("nx-shop-changed", onChange);
   }, [load]);
 
+  async function run(task: () => Promise<unknown>, done?: string) {
+    setError(null);
+    setMsg(null);
+    try {
+      await task();
+      await load();
+      window.dispatchEvent(new Event("nx-shop-changed"));
+      if (done) setMsg(done);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
   return (
     <div>
       <h1 className="font-display text-3xl font-semibold">Shops & locations</h1>
       <p className="mt-2 max-w-2xl text-[var(--nx-muted)]">
-        Multi-outlet / mall install. Optional per-shop VPA override stub. Pharmacy unlocks
-        batch/expiry; mall_kiosk and supermarket supported for retail chains.
+        Sales, stock and the counter display follow the active shop. Pharmacies also get batch and expiry
+        fields.
       </p>
       {error && <p className="mt-3 text-sm text-[#9B2C2C]">{error}</p>}
-
-      <StaffRoleStub />
+      {msg && <p className="mt-3 text-sm text-[var(--nx-accent)]">{msg}</p>}
 
       <form
         className="mt-8 grid max-w-2xl gap-3 sm:grid-cols-2"
-        onSubmit={async (e) => {
+        onSubmit={(e) => {
           e.preventDefault();
-          setError(null);
-          try {
-            await api.createShop({
-              name,
-              businessType,
-              vpaOverride: vpa.trim() || null,
-            });
+          void run(async () => {
+            await api.createShop({ name, businessType, vpaOverride: vpa.trim() || null });
             setName("");
             setVpa("");
-            await load();
-          } catch (err) {
-            setError(err instanceof Error ? err.message : "Failed");
-          }
+          }, "Shop added.");
         }}
       >
         <Input
@@ -113,15 +98,15 @@ export default function ShopsPage() {
           value={businessType}
           onChange={(e) => setBusinessType(e.target.value as BusinessType)}
         >
-          <option value="retail">Retail</option>
-          <option value="restaurant">Restaurant / café</option>
-          <option value="pharmacy">Pharmacy</option>
-          <option value="mall_kiosk">Mall kiosk</option>
-          <option value="supermarket">Supermarket</option>
+          {Object.entries(TYPES).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
         </select>
         <Input
           className="sm:col-span-2"
-          placeholder="Optional VPA override (stub)"
+          placeholder="Its own UPI ID (optional; otherwise the one in Setup)"
           value={vpa}
           onChange={(e) => setVpa(e.target.value)}
         />
@@ -142,9 +127,9 @@ export default function ShopsPage() {
                 )}
               </p>
               <p className="text-sm text-[var(--nx-muted)]">
-                {s.businessType}
+                {TYPES[s.businessType]}
                 {s.vpaOverride ? ` · ${s.vpaOverride}` : ""}
-                {` · min margin ${s.minMarginPercent ?? 0}% (${s.underMarginMode ?? "warn"})`}
+                {s.minMarginPercent ? ` · minimum margin ${s.minMarginPercent}%` : ""}
               </p>
             </div>
             <div className="flex gap-2">
@@ -153,80 +138,82 @@ export default function ShopsPage() {
                   size="sm"
                   variant="outline"
                   type="button"
-                  onClick={async () => {
-                    await api.activateShop(s.id);
-                    window.dispatchEvent(new Event("nx-shop-changed"));
-                    await load();
-                  }}
+                  onClick={() => run(() => api.activateShop(s.id))}
                 >
-                  Activate
+                  Make active
                 </Button>
               )}
-              <Button
-                size="sm"
-                variant="ghost"
-                type="button"
-                onClick={async () => {
-                  try {
-                    await api.deleteShop(s.id);
-                    await load();
-                  } catch (err) {
-                    setError(err instanceof Error ? err.message : "Delete failed");
-                  }
-                }}
-              >
-                Delete
-              </Button>
+              {shops.length > 1 && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  type="button"
+                  onClick={() => {
+                    if (window.confirm(`Delete ${s.name}? Its past sales stay in reports.`))
+                      void run(() => api.deleteShop(s.id));
+                  }}
+                >
+                  Delete
+                </Button>
+              )}
             </div>
           </li>
         ))}
       </ul>
 
-      <h2 className="font-display mt-12 text-2xl">Margin guard (active shop)</h2>
+      <h2 className="font-display mt-12 text-2xl">Loss guard for {shops.find((s) => s.id === activeId)?.name ?? "this shop"}</h2>
       <p className="mt-1 max-w-xl text-sm text-[var(--nx-muted)]">
-        Before inventory/quick-sale QR: block sell below cost; warn or block under min margin %.
+        A sale below cost is always stopped. Below the minimum profit you choose, NXPayment warns or stops.
       </p>
       <form
-        className="mt-4 flex max-w-md flex-wrap gap-2"
-        onSubmit={async (e) => {
+        className="mt-4 flex max-w-xl flex-wrap items-end gap-2"
+        onSubmit={(e) => {
           e.preventDefault();
           if (!activeId) return;
-          await api.updateShop(activeId, {
-            minMarginPercent: Number(minMargin),
-            underMarginMode: underMode,
-          });
-          await load();
+          void run(
+            () =>
+              api.updateShop(activeId, {
+                minMarginPercent: Number(minMargin),
+                underMarginMode: underMode,
+              }),
+            "Loss guard saved."
+          );
         }}
       >
-        <Input
-          type="number"
-          step="any"
-          min={0}
-          max={100}
-          value={minMargin}
-          onChange={(e) => setMinMargin(e.target.value)}
-          placeholder="Min margin %"
-        />
+        <label className="text-sm font-medium">
+          Minimum profit (%)
+          <Input
+            className="mt-1.5 w-40"
+            type="number"
+            step="any"
+            min={0}
+            max={100}
+            value={minMargin}
+            onChange={(e) => setMinMargin(e.target.value)}
+          />
+        </label>
         <select
+          aria-label="What to do below it"
           className="h-11 rounded-md border border-[var(--nx-line)] bg-white/80 px-3"
           value={underMode}
           onChange={(e) => setUnderMode(e.target.value as "warn" | "block")}
         >
-          <option value="warn">Warn under margin</option>
-          <option value="block">Block under margin</option>
+          <option value="warn">Warn below this %</option>
+          <option value="block">Stop below this %</option>
         </select>
-        <Button type="submit">Save margin</Button>
+        <Button type="submit">Save</Button>
       </form>
 
-      <h2 className="font-display mt-12 text-2xl">Locations (active shop)</h2>
+      <h2 className="font-display mt-12 text-2xl">Locations</h2>
       <form
         className="mt-4 flex max-w-md gap-2"
-        onSubmit={async (e) => {
+        onSubmit={(e) => {
           e.preventDefault();
           if (!activeId) return;
-          await api.createLocation({ name: locName, shopId: activeId });
-          setLocName("");
-          await load();
+          void run(async () => {
+            await api.createLocation({ name: locName, shopId: activeId });
+            setLocName("");
+          });
         }}
       >
         <Input
@@ -244,9 +231,9 @@ export default function ShopsPage() {
             <button
               type="button"
               className="text-[var(--nx-muted)] underline"
-              onClick={async () => {
-                await api.deleteLocation(l.id);
-                await load();
+              onClick={() => {
+                if (window.confirm(`Remove ${l.name}? Items there stay in stock.`))
+                  void run(() => api.deleteLocation(l.id));
               }}
             >
               Remove

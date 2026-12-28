@@ -16,7 +16,10 @@
     "dev:restart": "node scripts/dev.mjs restart",
     "merchant:launch": "node scripts/dev.mjs up --open",
     "desktop": "npm --prefix apps/desktop install && npm --prefix apps/desktop start",
+    "start": "node scripts/start.mjs",
     "start:api": "npm run start --workspace=@nxpayment/api",
+    "reset-login": "npm run reset-login --workspace=@nxpayment/api",
+    "restore": "npm run restore --workspace=@nxpayment/api --",
     "typecheck:api": "npm run typecheck --workspace=@nxpayment/api",
     "test:api": "npm run test --workspace=@nxpayment/api",
     "require-node20": "node scripts/require-node20.js",
@@ -25,7 +28,7 @@
     "test:e2e:install": "playwright install chromium"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=20.12"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1"

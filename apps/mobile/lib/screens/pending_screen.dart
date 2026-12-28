@@ -4,9 +4,10 @@ import '../models/payment.dart';
 import '../services/api.dart';
 
 class PendingScreen extends StatefulWidget {
-  const PendingScreen({super.key, required this.api});
+  const PendingScreen({super.key, required this.api, required this.onLoggedOut});
 
   final NxApi api;
+  final VoidCallback onLoggedOut;
 
   @override
   State<PendingScreen> createState() => _PendingScreenState();
@@ -17,6 +18,7 @@ class _PendingScreenState extends State<PendingScreen> {
   String? _error;
   String? _busyId;
   Timer? _timer;
+  bool _loading = false;
 
   @override
   void initState() {
@@ -32,6 +34,8 @@ class _PendingScreenState extends State<PendingScreen> {
   }
 
   Future<void> _load() async {
+    if (_loading) return;
+    _loading = true;
     try {
       final list = await widget.api.pending();
       if (!mounted) return;
@@ -39,9 +43,12 @@ class _PendingScreenState extends State<PendingScreen> {
         _payments = list;
         _error = null;
       });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _error = e.toString());
+    } on LoggedOut {
+      if (mounted) widget.onLoggedOut();
+    } on Object catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      _loading = false;
     }
   }
 
@@ -54,8 +61,10 @@ class _PendingScreenState extends State<PendingScreen> {
         await widget.api.reject(p.id);
       }
       await _load();
-    } catch (e) {
-      setState(() => _error = e.toString());
+    } on LoggedOut {
+      if (mounted) widget.onLoggedOut();
+    } on Object catch (e) {
+      if (mounted) setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _busyId = null);
     }
@@ -73,7 +82,7 @@ class _PendingScreenState extends State<PendingScreen> {
               padding: const EdgeInsets.only(bottom: 12),
               child: Text(_error!, style: const TextStyle(color: Color(0xFF9B2C2C))),
             ),
-          if (_payments.isEmpty)
+          if (_payments.isEmpty && _error == null)
             const Padding(
               padding: EdgeInsets.only(top: 48),
               child: Center(child: Text('No pending payments')),

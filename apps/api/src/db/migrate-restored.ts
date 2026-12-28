@@ -56,10 +56,15 @@ function createSchema(db: Db): void {
   addColumn(db, "payments", "method", "TEXT NOT NULL DEFAULT 'upi'");
   addColumn(db, "payments", "risk_score", "INTEGER NOT NULL DEFAULT 0");
   addColumn(db, "payments", "risk_signals", "TEXT");
+  addColumn(db, "payments", "pay_code", "TEXT");
 
   addColumn(db, "observed_credits", "outcome", "TEXT NOT NULL DEFAULT 'recorded'");
   addColumn(db, "observed_credits", "payer", "TEXT");
   addColumn(db, "observed_credits", "external_id", "TEXT");
+  addColumn(db, "observed_credits", "pay_code", "TEXT");
+  if (tableExists(db, "auth_sessions")) {
+    addColumn(db, "auth_sessions", "sms_last_seen_at", "TEXT");
+  }
 
   db.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_observed_external ON observed_credits(external_id)
@@ -85,15 +90,6 @@ function createSchema(db: Db): void {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_alerts_created ON merchant_alerts(created_at);
-
-    CREATE TABLE IF NOT EXISTS observer_devices (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      key_hash TEXT NOT NULL UNIQUE,
-      created_at TEXT NOT NULL,
-      last_seen_at TEXT,
-      revoked_at TEXT
-    );
 
     CREATE TABLE IF NOT EXISTS oauth_states (
       state_hash TEXT PRIMARY KEY,

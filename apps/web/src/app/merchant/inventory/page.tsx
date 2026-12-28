@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
 import {
   api,
   type InventoryItem,
@@ -13,6 +12,8 @@ import {
   type WeightUnit,
 } from "@/lib/api";
 import { formatInr } from "@/lib/utils";
+import { useRole } from "@/components/auth-gate";
+import { SellDialog } from "@/components/sell-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -23,7 +24,7 @@ function paiseFromRupees(raw: string): number {
 }
 
 export default function InventoryPage() {
-  const router = useRouter();
+  const owner = useRole() === "owner";
   const [shop, setShop] = useState<Shop | null>(null);
   const [items, setItems] = useState<InventoryItem[]>([]);
   const [page, setPage] = useState(1);
@@ -33,17 +34,17 @@ export default function InventoryPage() {
   const [locations, setLocations] = useState<Location[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<InventoryItem | null>(null);
-  const [weightSaleId, setWeightSaleId] = useState<string | null>(null);
-  const [weightInput, setWeightInput] = useState("0.25");
+  const [selling, setSelling] = useState<InventoryItem | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
 
   const [name, setName] = useState("");
   const [sku, setSku] = useState("");
-  const [qty, setQty] = useState("0");
+  const [qty, setQty] = useState("");
   const [saleMode, setSaleMode] = useState<SaleMode>("unit");
   const [weightUnit, setWeightUnit] = useState<WeightUnit>("kg");
-  const [bulkQty, setBulkQty] = useState("1000");
-  const [bulkCostInr, setBulkCostInr] = useState("3500");
-  const [unitPriceInr, setUnitPriceInr] = useState("4");
+  const [bulkQty, setBulkQty] = useState("");
+  const [bulkCostInr, setBulkCostInr] = useState("");
+  const [unitPriceInr, setUnitPriceInr] = useState("");
   const [sellN, setSellN] = useState("100");
   const [locationId, setLocationId] = useState("");
   const [packSize, setPackSize] = useState("");
@@ -54,6 +55,7 @@ export default function InventoryPage() {
     projectedProfit: ProjectedProfit;
   } | null>(null);
 
+  const unit = saleMode === "weight" ? weightUnit : "piece";
   const isPharmacy = shop?.businessType === "pharmacy";
 
   const load = useCallback(async () => {
@@ -90,7 +92,7 @@ export default function InventoryPage() {
   );
 
   useEffect(() => {
-    if (pricingBody.bulkQty <= 0) {
+    if (!owner || !formOpen || pricingBody.bulkQty <= 0 || pricingBody.unitPricePaise <= 0) {
       setPreview(null);
       return;
     }
@@ -101,19 +103,19 @@ export default function InventoryPage() {
         .catch(() => setPreview(null));
     }, 200);
     return () => clearTimeout(t);
-  }, [pricingBody]);
+  }, [pricingBody, owner, formOpen]);
 
   function resetForm() {
     setEditing(null);
     setName("");
     setSku("");
-    setQty("0");
+    setQty("");
     setSaleMode("unit");
     setWeightUnit("kg");
-    setBulkQty("1000");
-    setBulkCostInr("3500");
-    setUnitPriceInr("4");
-    setSellN(saleMode === "weight" ? "1" : "100");
+    setBulkQty("");
+    setBulkCostInr("");
+    setUnitPriceInr("");
+    setSellN("100");
     setLocationId("");
     setPackSize("");
     setBatchNo("");
@@ -122,6 +124,7 @@ export default function InventoryPage() {
 
   function fillEdit(item: InventoryItem) {
     setEditing(item);
+    setFormOpen(true);
     setName(item.name);
     setSku(item.sku ?? "");
     setSaleMode(item.saleMode);
@@ -141,47 +144,22 @@ export default function InventoryPage() {
     setExpiryDate(item.expiryDate ?? "");
   }
 
-  async function doQuickSale(item: InventoryItem, acceptMarginWarning = false) {
-    setError(null);
-    try {
-      if (item.saleMode === "weight") {
-        setWeightSaleId(item.id);
-        return;
-      }
-      const r = await api.quickSale(item.id, {
-        qty: 1,
-        confirmDuplicate: true,
-        acceptMarginWarning,
-      });
-      router.push(`/merchant/receipts/${r.payment.id}`);
-    } catch (err) {
-      const e = err as Error & {
-        status?: number;
-        body?: { error?: string; message?: string; margin?: { action: string; message: string | null } };
-      };
-      if (e.status === 409 && e.body?.error === "margin_guard" && !acceptMarginWarning) {
-        const ok = window.confirm(
-          `${e.body.margin?.message ?? e.message}\n\nProceed with sale anyway?`
-        );
-        if (ok) return doQuickSale(item, true);
-        setError(e.body.margin?.message ?? e.message);
-        return;
-      }
-      setError(e.message || "Quick sale failed");
-    }
-  }
-
   return (
     <div>
       <h1 className="font-display text-3xl font-semibold">Inventory</h1>
       <p className="mt-2 max-w-2xl text-[var(--nx-muted)]">
-        Unit or loose weight items. Quick-sale opens a UPI payment and deducts stock.
-        {isPharmacy ? " Pharmacy: batch / expiry / pack size." : ""}
+        Tap Sell to show a UPI QR for an item. Stock goes down when the sale is paid.
       </p>
       {error && <p className="mt-3 text-sm text-[#9B2C2C]">{error}</p>}
 
-      <form
-        className="mt-8 grid max-w-3xl gap-3 sm:grid-cols-2"
+      {owner && !formOpen && (
+        <Button className="mt-6" type="button" onClick={() => setFormOpen(true)}>
+          Add item
+        </Button>
+      )}
+
+      {owner && formOpen && <form
+        className="mt-6 grid max-w-3xl gap-3 rounded-2xl border border-[var(--nx-line)] bg-white/60 p-5 sm:grid-cols-2"
         onSubmit={async (e) => {
           e.preventDefault();
           setError(null);
@@ -206,130 +184,161 @@ export default function InventoryPage() {
             if (editing) await api.updateInventory(editing.id, body);
             else await api.createInventory(body);
             resetForm();
+            setFormOpen(false);
             await load();
           } catch (err) {
             setError(err instanceof Error ? err.message : "Save failed");
           }
         }}
       >
-        <Input
-          className="sm:col-span-2"
-          required
-          placeholder="Item name"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
-        <select
-          className="h-11 rounded-md border border-[var(--nx-line)] bg-white/80 px-3"
-          value={saleMode}
-          onChange={(e) => {
-            const m = e.target.value as SaleMode;
-            setSaleMode(m);
-            setSellN(m === "weight" ? "1" : "100");
-          }}
-        >
-          <option value="unit">Unit (piece)</option>
-          <option value="weight">Weight / loose</option>
-        </select>
-        {saleMode === "weight" ? (
+        <h2 className="font-display text-xl sm:col-span-2">{editing ? `Edit ${editing.name}` : "New item"}</h2>
+        <Field label="Item name" wide>
+          <Input required value={name} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        <Field label="Sold by">
           <select
-            className="h-11 rounded-md border border-[var(--nx-line)] bg-white/80 px-3"
-            value={weightUnit}
-            onChange={(e) => setWeightUnit(e.target.value as WeightUnit)}
+            className="flex h-11 w-full rounded-md border border-[var(--nx-line)] bg-white/80 px-3 font-normal"
+            value={saleMode}
+            onChange={(e) => {
+              const m = e.target.value as SaleMode;
+              setSaleMode(m);
+              setSellN(m === "weight" ? "1" : "100");
+            }}
           >
-            <option value="kg">kg</option>
-            <option value="g">g</option>
-            <option value="L">L</option>
-            <option value="ml">ml</option>
+            <option value="unit">Piece</option>
+            <option value="weight">Weight or volume (loose)</option>
           </select>
+        </Field>
+        {saleMode === "weight" ? (
+          <Field label="Measured in">
+            <select
+              className="flex h-11 w-full rounded-md border border-[var(--nx-line)] bg-white/80 px-3 font-normal"
+              value={weightUnit}
+              onChange={(e) => setWeightUnit(e.target.value as WeightUnit)}
+            >
+              <option value="kg">kg</option>
+              <option value="g">g</option>
+              <option value="L">L</option>
+              <option value="ml">ml</option>
+            </select>
+          </Field>
         ) : (
-          <Input placeholder="SKU (optional)" value={sku} onChange={(e) => setSku(e.target.value)} />
+          <Field label="SKU (optional)">
+            <Input value={sku} onChange={(e) => setSku(e.target.value)} />
+          </Field>
         )}
-        <Input
-          type="number"
-          step="any"
-          placeholder={saleMode === "weight" ? `Stock (${weightUnit})` : "Stock qty"}
-          value={qty}
-          onChange={(e) => setQty(e.target.value)}
-        />
-        <Input
-          required
-          type="number"
-          step="any"
-          placeholder={saleMode === "weight" ? `Bulk qty (${weightUnit})` : "Bulk qty"}
-          value={bulkQty}
-          onChange={(e) => setBulkQty(e.target.value)}
-        />
-        <Input
-          required
-          type="number"
-          step="0.01"
-          placeholder="Bulk cost ₹"
-          value={bulkCostInr}
-          onChange={(e) => setBulkCostInr(e.target.value)}
-        />
-        <Input
-          required
-          type="number"
-          step="0.01"
-          placeholder={saleMode === "weight" ? `Sell ₹ / ${weightUnit}` : "Sell ₹ / unit"}
-          value={unitPriceInr}
-          onChange={(e) => setUnitPriceInr(e.target.value)}
-        />
-        <Input
-          type="number"
-          step="any"
-          placeholder={saleMode === "weight" ? "Profit if sell N units of weight" : "Profit if sell N"}
-          value={sellN}
-          onChange={(e) => setSellN(e.target.value)}
-        />
-        <select
-          className="h-11 rounded-md border border-[var(--nx-line)] bg-white/80 px-3"
-          value={locationId}
-          onChange={(e) => setLocationId(e.target.value)}
-        >
-          <option value="">No location</option>
-          {locations.map((l) => (
-            <option key={l.id} value={l.id}>
-              {l.name}
-            </option>
-          ))}
-        </select>
+        <Field label={`Selling price (₹ per ${unit})`}>
+          <Input
+            required
+            type="number"
+            min={0}
+            step="0.01"
+            value={unitPriceInr}
+            onChange={(e) => setUnitPriceInr(e.target.value)}
+          />
+        </Field>
+        <Field label={`In stock now (${saleMode === "weight" ? weightUnit : "pieces"})`}>
+          <Input
+            required
+            type="number"
+            min={0}
+            step={saleMode === "weight" ? "any" : 1}
+            value={qty}
+            onChange={(e) => setQty(e.target.value)}
+          />
+        </Field>
+        <Field label={`Bought in a lot of (${saleMode === "weight" ? weightUnit : "pieces"})`}>
+          <Input
+            required
+            type="number"
+            min={0}
+            step="any"
+            value={bulkQty}
+            onChange={(e) => setBulkQty(e.target.value)}
+          />
+        </Field>
+        <Field label="Paid for that lot (₹)">
+          <Input
+            required
+            type="number"
+            min={0}
+            step="0.01"
+            value={bulkCostInr}
+            onChange={(e) => setBulkCostInr(e.target.value)}
+          />
+        </Field>
+        {locations.length > 0 && (
+          <Field label="Location">
+            <select
+              className="flex h-11 w-full rounded-md border border-[var(--nx-line)] bg-white/80 px-3 font-normal"
+              value={locationId}
+              onChange={(e) => setLocationId(e.target.value)}
+            >
+              <option value="">No location</option>
+              {locations.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
 
         {isPharmacy && (
           <>
-            <Input placeholder="Pack size" value={packSize} onChange={(e) => setPackSize(e.target.value)} />
-            <Input placeholder="Batch no." value={batchNo} onChange={(e) => setBatchNo(e.target.value)} />
-            <Input type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} />
+            <Field label="Pack size">
+              <Input value={packSize} onChange={(e) => setPackSize(e.target.value)} />
+            </Field>
+            <Field label="Batch no.">
+              <Input value={batchNo} onChange={(e) => setBatchNo(e.target.value)} />
+            </Field>
+            <Field label="Expiry date">
+              <Input type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} />
+            </Field>
           </>
         )}
 
         {preview && (
           <div className="sm:col-span-2 rounded-md border border-[var(--nx-line)] bg-white/50 px-4 py-3 text-sm">
-            <p>
-              Cost/{saleMode === "weight" ? weightUnit : "u"}{" "}
-              <strong>{formatInr(preview.pricing.costPerUnitPaise)}</strong>
-              {" · "}
-              Profit/{saleMode === "weight" ? weightUnit : "u"}{" "}
-              <strong className="text-[var(--nx-accent)]">
-                {formatInr(preview.pricing.profitPerUnitPaise)}
-              </strong>
-              {" · "}
-              If sell {preview.projectedProfit.sellQty}:{" "}
-              <strong>{formatInr(preview.projectedProfit.profitPaise)}</strong>
+            <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span>
+                Cost <strong>{formatInr(preview.pricing.costPerUnitPaise)}</strong>, profit{" "}
+                <strong className="text-[var(--nx-accent)]">
+                  {formatInr(preview.pricing.profitPerUnitPaise)}
+                </strong>{" "}
+                per {unit}.
+              </span>
+              <label className="inline-flex items-center gap-2">
+                Sell
+                <Input
+                  aria-label="Quantity for profit preview"
+                  className="h-8 w-20"
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={sellN}
+                  onChange={(e) => setSellN(e.target.value)}
+                />
+                and earn <strong>{formatInr(preview.projectedProfit.profitPaise)}</strong>
+              </label>
             </p>
           </div>
         )}
 
         <div className="sm:col-span-2 flex gap-2">
-          <Button type="submit">{editing ? "Update item" : "Quick add"}</Button>
-          {editing && (
-            <Button type="button" variant="ghost" onClick={resetForm}>
-              Cancel
-            </Button>
-          )}
+          <Button type="submit">{editing ? "Save changes" : "Save item"}</Button>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => {
+              resetForm();
+              setFormOpen(false);
+            }}
+          >
+            Cancel
+          </Button>
         </div>
-      </form>
+      </form>}
 
       <div className="mt-8 flex flex-wrap items-center gap-3">
         <Input
@@ -364,64 +373,16 @@ export default function InventoryPage() {
         </Button>
       </div>
 
-      {weightSaleId && (
-        <form
-          className="mt-4 flex max-w-md flex-wrap items-end gap-2 rounded-md border border-[var(--nx-line)] p-3"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const id = weightSaleId;
-            async function sell(acceptMarginWarning = false) {
-              try {
-                const r = await api.quickSale(id!, {
-                  weightDisplay: Number(weightInput),
-                  confirmDuplicate: true,
-                  acceptMarginWarning,
-                });
-                setWeightSaleId(null);
-                router.push(`/merchant/receipts/${r.payment.id}`);
-              } catch (err) {
-                const er = err as Error & {
-                  status?: number;
-                  body?: { error?: string; message?: string; margin?: { message: string | null } };
-                };
-                if (er.status === 409 && er.body?.error === "margin_guard" && !acceptMarginWarning) {
-                  const ok = window.confirm(
-                    `${er.body.margin?.message ?? er.message}\n\nProceed with sale anyway?`
-                  );
-                  if (ok) return sell(true);
-                }
-                setError(er.message || "Sale failed");
-              }
-            }
-            await sell();
-          }}
-        >
-          <label className="text-sm">
-            Weight
-            <Input
-              className="mt-1"
-              type="number"
-              step="any"
-              value={weightInput}
-              onChange={(e) => setWeightInput(e.target.value)}
-              required
-            />
-          </label>
-          <Button type="submit">Sell & UPI</Button>
-          <Button type="button" variant="ghost" onClick={() => setWeightSaleId(null)}>
-            Cancel
-          </Button>
-        </form>
-      )}
+      {selling && <SellDialog item={selling} onClose={() => setSelling(null)} />}
 
       <div className="mt-6 overflow-x-auto">
-        <table className="w-full min-w-[800px] text-left text-sm">
+        <table className="w-full text-left text-sm">
           <thead className="text-xs uppercase tracking-wider text-[var(--nx-muted)]">
             <tr>
               <th className="py-2 pr-3">Item</th>
               <th className="py-2 pr-3">Stock</th>
-              <th className="py-2 pr-3">Rate</th>
-              <th className="py-2 pr-3">Profit/u</th>
+              <th className="py-2 pr-3">Price</th>
+              {owner && <th className="hidden py-2 pr-3 sm:table-cell">Profit each</th>}
               <th className="py-2"> </th>
             </tr>
           </thead>
@@ -431,9 +392,10 @@ export default function InventoryPage() {
                 <td className="py-3 pr-3">
                   <div className="font-medium">{item.name}</div>
                   <div className="text-xs text-[var(--nx-muted)]">
-                    {item.saleMode === "weight" ? `loose · ${item.weightUnit}` : "unit"}
+                    {item.saleMode === "weight" ? `loose, by ${item.weightUnit}` : "piece"}
                     {item.sku ? ` · ${item.sku}` : ""}
                     {item.locationName ? ` · ${item.locationName}` : ""}
+                    {item.expiryDate ? ` · expires ${item.expiryDate}` : ""}
                   </div>
                 </td>
                 <td className="py-3 pr-3">
@@ -446,43 +408,67 @@ export default function InventoryPage() {
                     ? `${formatInr(item.unitPricePaise)}${item.saleMode === "weight" ? `/${item.weightUnit}` : ""}`
                     : "—"}
                 </td>
-                <td className="py-3 pr-3 text-[var(--nx-accent)]">
-                  {item.pricing ? formatInr(item.pricing.profitPerUnitPaise) : "—"}
-                </td>
-                <td className="py-3 whitespace-nowrap">
-                  <button
+                {owner && (
+                  <td className="hidden py-3 pr-3 text-[var(--nx-accent)] sm:table-cell">
+                    {item.pricing ? formatInr(item.pricing.profitPerUnitPaise) : "—"}
+                  </td>
+                )}
+                <td className="py-3 text-right sm:whitespace-nowrap">
+                  <Button
+                    size="sm"
                     type="button"
-                    className="mr-3 text-[var(--nx-accent)] underline"
-                    onClick={() => doQuickSale(item)}
+                    disabled={item.qty <= 0}
+                    onClick={() => setSelling(item)}
                   >
-                    Quick sale
-                  </button>
-                  <button
-                    type="button"
-                    className="mr-3 text-[var(--nx-accent)] underline"
-                    onClick={() => fillEdit(item)}
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    className="text-[var(--nx-muted)] underline"
-                    onClick={async () => {
-                      await api.deleteInventory(item.id);
-                      await load();
-                    }}
-                  >
-                    Delete
-                  </button>
+                    {item.qty <= 0 ? "Out" : "Sell"}
+                  </Button>
+                  {owner && (
+                    <>
+                      <button
+                        type="button"
+                        className="ml-3 text-[var(--nx-accent)] underline"
+                        onClick={() => {
+                          fillEdit(item);
+                          window.scrollTo({ top: 0, behavior: "smooth" });
+                        }}
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        className="ml-3 text-[var(--nx-muted)] underline"
+                        onClick={async () => {
+                          if (!window.confirm(`Delete ${item.name}? Past sales keep their records.`)) return;
+                          try {
+                            await api.deleteInventory(item.id);
+                            await load();
+                          } catch (e) {
+                            setError((e as Error).message);
+                          }
+                        }}
+                      >
+                        Delete
+                      </button>
+                    </>
+                  )}
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
-        {items.length === 0 && (
-          <p className="mt-4 text-sm text-[var(--nx-muted)]">No items yet for this shop.</p>
+        {items.length === 0 && !error && (
+          <p className="mt-4 text-sm text-[var(--nx-muted)]">{search ? "No item matches your search." : "No items yet for this shop."}</p>
         )}
       </div>
     </div>
+  );
+}
+
+function Field({ label, wide, children }: { label: string; wide?: boolean; children: React.ReactNode }) {
+  return (
+    <label className={`block text-sm font-medium ${wide ? "sm:col-span-2" : ""}`}>
+      {label}
+      <div className="mt-1.5">{children}</div>
+    </label>
   );
 }

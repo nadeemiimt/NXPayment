@@ -1,7 +1,8 @@
+import { randomBytes } from "node:crypto";
 import { config } from "../config.js";
 import { getDb } from "../db/schema.js";
-import { getSecret } from "./secret-store.js";
-import { getActiveShop, getShop } from "./shops.js";
+import { getSecret, secretUnreadable, setSecret } from "./secret-store.js";
+import { getActiveShop, getShop, listShops, updateShop } from "./shops.js";
 
 export interface MerchantConfigRow {
   primary_vpa: string;
@@ -28,7 +29,8 @@ export function getMerchantConfig() {
     accentColor: row.accent_color,
     logoUrl: row.logo_url,
     webhookUrl: row.webhook_url,
-    webhookSecret: getSecret("WEBHOOK_SECRET") || row.webhook_secret || config.webhookSecret,
+    webhookSecret: getSecret("WEBHOOK_SECRET") || row.webhook_secret || "",
+    webhookSecretUnreadable: secretUnreadable("WEBHOOK_SECRET"),
     paymentTtlMs: config.paymentTtlMs,
     updatedAt: row.updated_at,
   };
@@ -72,6 +74,19 @@ export function updateMerchantConfig(input: {
     )
     .run(next);
 
+  // With one shop, its name is what customers see in their UPI app, so keep both in step.
+  if (input.displayName) {
+    const shops = listShops();
+    if (shops.length === 1) updateShop(shops[0]!.id, { name: input.displayName });
+  }
+  return getMerchantConfig();
+}
+
+export function rotateWebhookSecret() {
+  setSecret("WEBHOOK_SECRET", randomBytes(24).toString("hex"));
+  getDb()
+    .prepare("UPDATE merchant_config SET webhook_secret = '', updated_at = ? WHERE id = 1")
+    .run(new Date().toISOString());
   return getMerchantConfig();
 }
 
@@ -89,7 +104,6 @@ export function resolveReceivingVpa(shopId?: string | null): {
   if (shop) {
     resolvedShopId = shop.id;
     name = shop.name || name;
-    // Optional per-shop VPA override stub — falls back to merchant primary
     if (shop.vpaOverride) vpa = shop.vpaOverride;
   }
 

@@ -4,13 +4,18 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile.api
     ports:
-      - "${API_PORT:-3847}:3847"
+      # This computer only.
+      - "127.0.0.1:${API_PORT:-3847}:3847"
+      # Shop network. Nothing answers here until the owner turns on network access in the app.
+      - "${LAN_PORT:-4380}:4380"
     env_file:
       - ../.env
     environment:
       DB_PATH: /data/nxpayment.sqlite
-      API_HOST: 0.0.0.0
+      NX_BIND_HOST: 0.0.0.0
       API_PORT: 3847
+      LAN_PORT: 4380
+      WEB_INTERNAL_URL: http://web:4321
     volumes:
       - nxpayment-data:/data
     restart: unless-stopped
@@ -20,11 +25,7 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile.web
     ports:
-      - "${WEB_PORT:-4321}:4321"
-    environment:
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://127.0.0.1:3847}
-      PORT: 4321
-      HOSTNAME: 0.0.0.0
+      - "127.0.0.1:${WEB_PORT:-4321}:4321"
     depends_on:
       - api
     restart: unless-stopped

@@ -1,254 +1,125 @@
 # NXPayment
 
-Direct-to-merchant **UPI checkout software** — buyers pay the merchant’s own VPA; NXPayment tracks status, merchant Confirm, webhooks, and tally. **Not** a licensed India PSP; funds never sit with NXPayment.
+UPI checkout software for a shop. Customers pay the shop's own UPI ID; NXPayment shows the QR, tracks each payment until someone confirms it, keeps stock, points and GST figures, and prints receipts. It is **not** a payment company: money never passes through it, and it does not see your bank account.
 
-## What’s in this repo
-
-| Path | Role |
+| Path | What it is |
 | --- | --- |
-| `apps/api` | Fastify + SQLite payment API |
-| `apps/web` | Next.js SimpleCheckout + merchant admin |
-| `apps/mobile` | Flutter merchant confirm + tally; reads bank SMS alerts on Android |
-| `apps/desktop` | Opens the merchant pages in their own window (Mac / Windows) |
-| `packages/shared` | Shared money / UPI helpers |
-| `deploy/` | Docker Compose + Dockerfiles + `.env.example` |
+| `apps/api` | Fastify and SQLite |
+| `apps/web` | Next.js merchant pages, customer checkout, counter display |
+| `apps/mobile` | Flutter app to confirm payments |
+| `packages/shared` | Money and UPI helpers |
+| `deploy/` | Docker files and `.env.example` |
 
-Product docs (Project store): `docs/project-context.md`, `architecture-plan.md`, `mvp-scope.md`.
+## Run a shop
 
-## Quick start (local)
-
-```bash
-cp deploy/.env.example .env
-npm install
-
-# Start API (:3847) + web (:4321) in the background, and stop them
-npm run dev:up
-npm run dev:down
-
-# Or separately:
-npm run dev:api   # http://127.0.0.1:3847
-npm run dev:web   # http://127.0.0.1:4321
-```
-
-1. Open [http://127.0.0.1:4321/merchant/onboarding](http://127.0.0.1:4321/merchant/onboarding) → set VPA.  
-2. Open [http://127.0.0.1:4321/checkout](http://127.0.0.1:4321/checkout) → create a payment → scan/open UPI.  
-3. Open [http://127.0.0.1:4321/merchant/pending](http://127.0.0.1:4321/merchant/pending) → **Confirm**.  
-4. Buyer page polls to `SUCCESS`; webhook delivery is logged (or POSTed if `WEBHOOK_URL` is set).
-
-- [Auto-confirm, WhatsApp and saved keys](docs/auto-confirm.md)
-- [Test with a real ₹1 payment](docs/real-money-test.md)
-
-### Playwright E2E
-
-Hermetic Chromium tests against temp SQLite. Gmail and WhatsApp are played by a local mock server, so no real keys are needed. Ports: API `3847`, web `4321`, mock `3999`. Run `npm run dev:down` first.
+Needs Node 20.12 or newer.
 
 ```bash
 npm install
-npx playwright install chromium   # or: npm run test:e2e:install
-
-# Local (starts API + Next via Playwright webServer; uses next dev when CI unset)
-npm run test:e2e
-
-# CI-like (build + production start)
-npm run build --workspace=@nxpayment/web
-CI=true npm run test:e2e
+npm start
 ```
 
-Coverage: merchant onboarding/home, checkout QR wait, confirm/reject pending, inventory quick-add, reports, loyalty, storage, display kiosk, auto-confirm from Gmail and phone alerts, ambiguous credits, WhatsApp, phone check, till, alerts.
+Open [http://localhost:4321/merchant](http://localhost:4321/merchant) on the same computer.
 
-GitHub Actions: `.github/workflows/e2e.yml` (Node 20, install, API typecheck and tests, build web, run Playwright, upload report on failure).
+1. Set the owner password.
+2. In **Setup**, enter your UPI ID and shop name.
+3. On **Home**, enter an amount and tap **Show QR**. When your bank shows the money, tap **Money received**.
 
-### Same-amount guard
+No `.env` file is needed. To change ports or the payment time limit, copy `deploy/.env.example` to `.env`.
 
-Creating a second in-progress payment for the **same paise amount** returns `409` with `requireConfirmDuplicate`. The checkout UI warns; pass `confirmDuplicate: true` to proceed.
+`npm start` builds the web app and runs it in production mode. Do not run a shop on `npm run dev:up`: the development server is for changing the code, uses about three times the memory and is not made to stay on for weeks.
 
-### Timeouts
+### Upgrading an older install
 
-`PAYMENT_TTL_MS` (default 5 minutes) expires `ACTIVE`/`PROCESSING` sessions → `EXPIRED`.
+Stop NXPayment, update the code, then run `npm install` and `npm start`. The first start copies the database to `<database>.before-v7` and upgrades it; sales, stock and settings are kept. You then set the owner password on that computer. Until you do, other devices cannot set it.
 
-### Flutter merchant
+If that database was encrypted with the old `ADMIN_TOKEN`, leave that value in `.env` for this first start only. NXPayment reads the saved secrets once and writes them again under `SECRETS_KEY`, or under the key file next to the database when `SECRETS_KEY` is empty. Remove `ADMIN_TOKEN` after that start. The backup does not include the key file: copy it, or `SECRETS_KEY`, with the database.
+
+### Phones and counter displays
+
+NXPayment answers only on its own computer until you turn on **Devices → Network access**. That opens port 4380 on the shop's Wi-Fi.
+
+- **Phone:** tap **Connect cashier phone** or **Connect my own phone** and scan the QR. It works once and for 10 minutes. The Android app can also read bank SMS with that same login. There is no second key. iPhones cannot read SMS; use Gmail from Setup instead.
+- **Counter display:** tap **New display** and scan the QR with the tablet that faces the customer. It needs no login and shows only the amount and the UPI QR.
+- **Cashier PIN:** a cashier can sell, confirm and print, but cannot see costs or reports or change the UPI ID, shops or backup.
+- Log out a lost phone from the same page.
+
+The connection is plain HTTP, so use a password-protected Wi-Fi that customers do not share. Do not forward the port to the internet.
+
+### Forgotten password
+
+On the shop computer, run `npm run reset-login`, then open the merchant page and set a new one. All devices are logged out. Sales data is kept.
+
+### Backup and restore
+
+In **Backup**, enter a path on a USB drive or another disk. NXPayment then copies the database every 5 minutes, checks each copy, and keeps recent daily copies. Home shows a warning when a backup fails. The copy does not include the encryption key file next to the database. Copy that file, or `SECRETS_KEY`, as well. Without it, a restore cannot read Gmail, WhatsApp or webhook secrets.
+
+To restore, stop NXPayment and run:
 
 ```bash
-cd apps/mobile
-flutter pub get
-flutter run
+npm run restore -- /path/to/nxpayment-backup.sqlite
 ```
 
-Enter the API base URL on first launch (use your LAN IP on a device).
+The current database is kept beside the restored one.
 
-### Desktop app
-
-`npm run desktop` starts NXPayment and shows it in its own window; closing the window stops it. To make an installer, run `npm run pack:mac` or `npm run pack:win` in `apps/desktop` on that system. The installer opens an existing NXPayment folder and needs Node.js 20+; it does not contain NXPayment itself. To use your browser instead, run `npm run merchant:launch`.
-
-## Docker (one merchant install)
+### Docker
 
 ```bash
 cp deploy/.env.example .env
-# edit PRIMARY_VPA, secrets, WEBHOOK_URL
 docker compose -f deploy/docker-compose.yml up --build
 ```
 
-- API: port `3847`  
-- Web: port `4321`
+The web app is on `localhost:4321`. The first login asks for a setup code, which is in the log: `docker compose -f deploy/docker-compose.yml logs api`. Set `LAN_HOST` in `.env` to the computer's network address so the QR codes for phones are right.
 
-## Local shop SaaS (Slice 3 — AI + payment)
+## How it behaves
 
-Stacked on Slice 2. Heuristic assist only unless `INSIGHTS_LLM_KEY` + `INSIGHTS_LLM_URL` are set (never fake LLM).
+- **Confirming.** You confirm each payment yourself. After Gmail or the phone app is connected, Setup can turn on **Confirm payments automatically**. That runs only when exactly one open payment matches. Two possible matches stay for you to choose. **Mark as paid** on Payments covers money that arrived after a payment closed, and puts stock and points back on that sale.
+- **Same amount from outside.** Most bank alerts do not name who paid or include a note. The same amount sent outside NXPayment, while one checkout is waiting, can be taken as that checkout. The UPI note always starts with an NX code. When the alert includes that code, the match is that payment. A different code is not confirmed automatically. Setup says this next to the switch.
+- **One payment at a time** is off. Turn it on in Setup when the next sale should wait until the open one is finished.
+- **Same amount.** Starting a second open payment of the same amount to the same UPI ID asks first, because the two look alike in bank messages that have no NX code.
+- **Time limit.** A payment closes after 5 minutes (`PAYMENT_TTL_MS`), and its stock and points are given back. If the money arrived anyway, use **Mark as paid** in Payments.
+- **Stock** is held while a sale is open. A sale below cost is stopped; below your minimum profit it warns or stops.
+- **GST** is fixed on each sale when it is confirmed. Reports use India time and a financial year from April. Shops without GST registration should set the rate to 0.
+- **Cash and card at the counter** are buttons on the sale page. They use the same confirm path as UPI, including stock, points and GST. Paying through a card company is not available.
 
-### Smart confirm assist
+## Shopping agents
 
-- The Confirm page shows whether the bank has reported the money. Bank alerts and credits you log by hand use the same matching rules as [auto-confirm](docs/auto-confirm.md).
-- `GET /api/payments/pending/assist` returns that result; `POST /api/payments/observed-credits` logs a credit by hand. A hand-logged credit never confirms a payment on its own.
-
-### Margin / loss guard
-
-- Shop settings: `minMarginPercent`, `underMarginMode` (`warn` | `block`) on `/merchant/shops`.
-- Quick-sale blocks sell &lt; cost; under min margin returns `409 margin_guard` (warn) or `400` (block). Inventory UI prompts to accept warn.
-- Pharmacy insights flag SKUs within 60 days of expiry.
-
-### Loyalty next-best offer
-
-- One RFM / purchase-gap offer per enrolled customer (`discount_paise` or `points_bonus`).
-- Shown on `/merchant/loyalty` and checkout phone lookup; **Accept** applies redeem (points or discount).
-
-### Tests (Slice 3)
-
-```bash
-cd apps/api && npm test
-```
-
-Adds credit matching, margin math, and next-best offer generation coverage.
-
-## Local shop SaaS (Slice 2 — malls / weight / loyalty)
-
-Stacked on Slice 1. Targets malls, pharmacies, and retail chains plus loose weight sales.
-
-### Sell by weight
-
-- Inventory `sale_mode`: `unit` | `weight` with units kg/g/L/ml (stock in base g/ml).
-- Quick-sale: enter weight → amount = weight × rate; stock deducted; receipt shows weight + rate.
-- Profit math uses bulk cost in the same display unit as the shelf rate.
-
-### Malls / multi-outlet
-
-- Shop types: `retail`, `restaurant`, `pharmacy`, `mall_kiosk`, `supermarket`.
-- Reports: **Active shop** or **All shops (org)** roll-up.
-- Staff role stub: `owner` | `cashier` (cashier sells/confirms; cannot edit storage secrets / manage shops).
-- Inventory pagination + search; **Quick sale** → UPI payment.
-
-### Secondary storage
-
-- `local_replica` / hybrid: real periodic WAL-aware SQLite file backup to secondary path.
-- Online Postgres: encrypted DSN + status (`configured_sqlite_primary`); SQLite remains write primary. Conflict policy documented in Storage UI/API.
-
-### Loyalty
-
-- `/merchant/loyalty` — enroll by phone, points per ₹, tiers, stamp visits, nudge suggestions (WhatsApp stub).
-- At quick-sale optionally attach `customerId` + `pointsToRedeem`.
-
-## Local shop SaaS (Slice 1)
-
-Plan pillars: storage modes, counter display, GST reports, insights, multi-shop inventory (retail / restaurant / pharmacy), bulk vs retail profit math. Direct-to-merchant UPI is unchanged.
-
-### Storage modes (`/merchant/storage`)
-
-| Mode | Behaviour |
-| --- | --- |
-| `local_only` | Existing SQLite WAL primary |
-| `local_replica` | Primary + optional secondary SQLite file path (periodic / manual copy) |
-| `hybrid` / `online_primary` | Config + status wired; **Postgres online primary driver comes in Slice 2** (clear stub note in API/UI) |
-
-Online connection strings are encrypted at rest; never commit secrets. `POST /api/merchant/storage/backup` copies the primary DB to the secondary path.
-
-### Counter / display kiosk
-
-1. Merchant home → **Generate display code**.  
-2. Open `/display/<CODE>` on a cheap phone/tablet (browser kiosk / full-screen).  
-3. Display polls every 1s for the current open payment — large ₹ amount, brand name, live UPI QR, waiting/paid/expired.
-
-Hardware note: any browser that can show a page works for Slice 1; ESP32/e-ink guides are later.
-
-### Reports & GST (`/merchant/reports`)
-
-- Configurable GST % (CGST/SGST or IGST), inclusive vs exclusive; tax snapshotted on **Confirm**.  
-- Daily / monthly / India financial year (Apr–Mar default).  
-- Charts: day-of-week sales, hour-of-day sessions (+ success trend).  
-- CSV export; GSTR-shaped JSON stub at `GET /api/reports/gst-export` (no live GSTN).
-
-### Insights (`/merchant/insights`)
-
-Deterministic pattern engine (peak hours, slow periods, same-amount collisions, timeout rate, weekday vs weekend) plus focus / deprioritize recommendations. Optional `INSIGHTS_LLM_KEY` / `INSIGHTS_LLM_URL` — without a completed provider call, UI stays heuristic-only (never faked as LLM). Aggregate stats only; no VPA/tokens to models.
-
-### Shops, inventory, pharmacy & pricing
-
-- `/merchant/shops` — multi-outlet + locations; shop switcher in merchant nav; optional per-shop VPA override stub.  
-- Business types: `retail` | `restaurant` | `pharmacy`. Pharmacy adds optional batch / expiry / pack size.  
-- `/merchant/inventory` — quick-add requires **bulk qty + bulk cost + unit sell price**. Derived cost/unit, profit/unit, and “profit if sell N” (editable N). Example: 1000 pcs @ ₹3500 cost, sell ₹4 → ₹0.50/unit; sell 100 → ₹50.
-
-### Thermal receipts
-
-- Settings: `/merchant/receipts` — paper width **58mm / 80mm**, header, footer, thank-you line.  
-- After **Confirm**, merchant is taken to `/merchant/receipts/<paymentId>` (also linked from Payments).  
-- Browser **Print** uses receipt-width CSS; **Download ESC/POS** for raw `.bin`; local USB bridge print is a **stub** (`POST …/receipt/bridge-print`).  
-- Content: shop name, date/time, amount/note, UPI VPA, GST breakdown when snapshotted, thank-you. UTR when available later.
-
-### Tests
-
-Node **20+** required (`scripts/require-node20.js`).
-
-```bash
-cd apps/api && npm test
-```
-
-Covers GST math, bulk/retail profit math, storage config, report aggregates, display session happy path, credit parsing and matching, auto-confirm, upgrades from older databases, margin guard, loyalty offers, provider registry selection, agent create/status.
-
-## Agent shopping
-
-Machine-readable commerce for shopping agents (no browser). **Default rail is still direct UPI** — no licensed PA on the primary path.
-
-1. In **Setup** (`/merchant/onboarding`): turn on **Allow shopping agents** → **Create API key** → copy once.  
-2. OpenAPI: `GET /api/agent/v1/openapi.json`  
-3. Call with `Authorization: Bearer <apiKey>`:
+Off by default. In **Setup**, turn on **Allow shopping agents** and create a key. The key is shown once and stored as a hash.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/api/agent/v1/catalog` | List inventory |
-| `POST` | `/api/agent/v1/quote` | Quote cart `{ lines: [{ itemId, qty }] }` |
-| `POST` | `/api/agent/v1/payments` | Create pay (`amountPaise` or `lines`) → `upiUri`, `qrPayload`, `deepLinks`, `provider` |
-| `GET` | `/api/agent/v1/payments/:id` | Status |
-| `POST` | `/api/agent/v1/payments/:id/confirm` | Optional confirm |
+| `GET` | `/api/agent/v1/openapi.json` | API description |
+| `GET` | `/api/agent/v1/catalog` | Items for sale |
+| `POST` | `/api/agent/v1/quote` | Price a cart `{ lines: [{ itemId, qty }] }` |
+| `POST` | `/api/agent/v1/payments` | Start a payment |
+| `GET` | `/api/agent/v1/payments/:id` | Status of its own payment |
 
-Keys are **hashed at rest**; plaintext is never committed. Turn agents off anytime in Setup.
+Send `Authorization: Bearer <key>`. An agent can never confirm a payment.
 
-### Providers (simple)
+## Webhooks
 
-Registry in `apps/api` (`upi_direct` default; `card_partner_visa` / `card_partner_mastercard` / `authorize_net` stubs return **not configured**). Merchant UI: UPI on, Cards coming soon, Other under **Advanced**. No new nav items.
+With a webhook URL in Setup, NXPayment posts each status change, signed with HMAC-SHA256 in `X-NXPayment-Signature`. A failed delivery is logged and not sent again.
 
-## API sketch
+## Development
 
-- `POST /api/payments` — create (`amountPaise`, optional `confirmDuplicate`, `idempotencyKey`, `shopId`)  
-- `GET /api/payments/:id` — status  
-- `GET /api/payments/pending/assist` — which open payments the bank has reported  
-- `POST /api/payments/observed-credits` — log bank credit for assist  
-- `POST /api/payments/:id/confirm` | `/reject`  
-- `GET/POST …/loyalty/customers/:id/next-offer` | `accept-offer`  
-- `GET /api/reports/tally` — success / failed / sales  
-- `GET /api/merchant/reports` — period totals + charts  
-- `GET /api/merchant/reports/csv` — CSV export  
-- `GET /api/reports/gst-export` — GSTR-shaped stub (not live GSTN)  
-- `GET /api/merchant/storage` | `PUT` | `POST …/backup`  
-- `GET /api/display/:code` — kiosk state  
-- `GET /api/merchant/insights`  
-- `GET/PUT /api/merchant/receipt-settings` · `GET …/payments/:id/receipt` · `…/receipt.escpos`  
-- `GET/PUT /api/merchant/providers` · `GET/POST /api/merchant/agents…`  
-- `/api/agent/v1/…` — agent commerce (see above)  
-- `/api/merchant/auto-confirm` · `gmail` · `phones` · `whatsapp` · `alerts` · `till` — see [auto-confirm](docs/auto-confirm.md)  
-- Shops / locations / inventory CRUD under `/api/merchant/…`  
-- `POST /api/reports/reconciliation` — **stub**  
-- Card / Authorize.net providers — **stubs only** (`not configured`)
+```bash
+npm run dev:up        # both, with live reload
+npm run test:api
+npm run typecheck:api
+npm run test:e2e:install && npm run test:e2e
+```
 
-Amounts are integer **paise**. Outbound webhooks are HMAC-SHA256 signed with `WEBHOOK_SECRET` (`X-NXPayment-Signature`).
+Browser tests use their own ports and a temporary database, so they do not touch a running shop.
 
-## Compliance copy
+### Who may call a route
 
-Market as payment **software / checkout tooling**. Merchants use **their** UPI accounts and remain responsible for bank reconciliation.
+Every API route needs the **owner** login unless it says otherwise. Set the level for a route file, or for one route:
+
+```ts
+await app.register(withAccess("staff", paymentRoutes));        // owner or cashier
+app.get("/api/thing", { config: { access: "public" } }, handler); // anyone on the network
+```
+
+Levels are `owner`, `staff`, `agent` and `public` (`apps/api/src/lib/access.ts`). A `public` or `agent` route must make its own check. Writes that come from another website are refused on every route, whatever its level. `apps/api/test/access.test.ts` lists every route with its level and fails when a new one is missing from the list.
+
+Amounts are whole paise everywhere.

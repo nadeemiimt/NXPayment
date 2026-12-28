@@ -14,7 +14,6 @@ import {
   buildEscPosBinary,
   buildReceipt,
   getReceiptSettings,
-  sendToPrintBridge,
   updateReceiptSettings,
 } from "../src/services/receipts.js";
 import { updateGstSettings } from "../src/services/gst-settings.js";
@@ -66,7 +65,6 @@ describe("receipt build", () => {
     assert.equal(updated.paperWidthMm, 80);
     assert.equal(updated.headerText, "Local Kirana");
     assert.equal(getReceiptSettings().thankYouText, "Shukriya!");
-    assert.equal(updated.printBridge.status, "stub");
   });
 
   it("builds receipt with GST after confirm and ESC/POS bytes", async () => {
@@ -95,9 +93,5 @@ describe("receipt build", () => {
 
     const bin = buildEscPosBinary(payment.id);
     assert.ok(bin && bin.length > 20);
-
-    const bridge = sendToPrintBridge(payment.id);
-    assert.equal(bridge.ok, false);
-    assert.equal(bridge.status, "stub_not_connected");
   });
 });

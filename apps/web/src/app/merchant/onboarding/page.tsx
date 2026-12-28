@@ -5,54 +5,46 @@ import {
   api,
   type AgentKeyPublic,
   type MerchantConfig,
-  type ProviderSettings,
 } from "@/lib/api";
+import { copyText, formatDateTime } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Field, ToggleRow } from "@/components/setup/fields";
 import { AutoConfirmSetup } from "@/components/setup/auto-confirm-setup";
 
 export default function OnboardingPage() {
   const [form, setForm] = useState({
     primaryVpa: "",
-    secondaryVpa: "",
     displayName: "",
     brandName: "",
-    accentColor: "#0B6E4F",
     webhookUrl: "",
   });
   const [saved, setSaved] = useState<MerchantConfig | null>(null);
-  const [providers, setProviders] = useState<ProviderSettings | null>(null);
   const [agentsEnabled, setAgentsEnabled] = useState(false);
   const [hasActiveKey, setHasActiveKey] = useState(false);
   const [keys, setKeys] = useState<AgentKeyPublic[]>([]);
   const [freshApiKey, setFreshApiKey] = useState<string | null>(null);
-  const [showAdvanced, setShowAdvanced] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const refreshExtras = useCallback(async () => {
-    const [p, a] = await Promise.all([api.getProviders(), api.getAgents()]);
-    setProviders(p.providers);
+    const a = await api.getAgents();
     setAgentsEnabled(a.agentsEnabled);
     setHasActiveKey(a.hasActiveKey);
     setKeys(a.keys);
   }, []);
 
   useEffect(() => {
-    api.getConfig().then((r) => {
+    const load = api.getConfig().then((r) => {
       setSaved(r.config);
       setForm({
-        primaryVpa: r.config.primaryVpa,
-        secondaryVpa: r.config.secondaryVpa ?? "",
+        primaryVpa: r.config.upiIdReady ? r.config.primaryVpa : "",
         displayName: r.config.displayName,
         brandName: r.config.brandName,
-        accentColor: r.config.accentColor || "#0B6E4F",
         webhookUrl: r.config.webhookUrl ?? "",
       });
-    }).catch((err: Error) => setError(err.message));
-    refreshExtras().catch(() => undefined);
+    });
+    Promise.all([load, refreshExtras()]).catch((e) => setError(e.message));
   }, [refreshExtras]);
 
   async function save() {
@@ -62,14 +54,13 @@ export default function OnboardingPage() {
     try {
       const { config } = await api.updateConfig({
         primaryVpa: form.primaryVpa,
-        secondaryVpa: form.secondaryVpa || null,
         displayName: form.displayName,
         brandName: form.brandName,
-        accentColor: form.accentColor,
         webhookUrl: form.webhookUrl || null,
       });
       setSaved(config);
-      setMessage("Saved. Try a ₹1 test payment from checkout, then Confirm.");
+      window.dispatchEvent(new Event("nx-shop-changed"));
+      setMessage("Saved. Try a ₹1 payment from Home and check that it reaches your bank.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Save failed");
     } finally {
@@ -77,24 +68,19 @@ export default function OnboardingPage() {
     }
   }
 
-  async function patchProviders(body: Parameters<typeof api.updateProviders>[0]) {
+  async function toggleAgents(on: boolean) {
     setError(null);
     try {
-      const { providers: next } = await api.updateProviders(body);
-      setProviders(next);
-      setAgentsEnabled(next.agentsEnabled);
-      setMessage("Payment settings updated.");
+      await api.setAgentsEnabled(on);
+      setAgentsEnabled(on);
+      if (!on) {
+        setFreshApiKey(null);
+        await api.revokeAllAgentKeys();
+      }
+      await refreshExtras();
+      setMessage(on ? "Shopping agents are on." : "Shopping agents are off and their keys no longer work.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Update failed");
-    }
-  }
-
-  async function toggleAgents(on: boolean) {
-    await patchProviders({ agentsEnabled: on });
-    if (!on) {
-      setFreshApiKey(null);
-      await api.revokeAllAgentKeys().catch(() => undefined);
-      await refreshExtras();
     }
   }
 
@@ -112,42 +98,31 @@ export default function OnboardingPage() {
   }
 
   async function revokeKey(id: string) {
-    await api.revokeAgentKey(id);
-    setFreshApiKey(null);
-    await refreshExtras();
+    try {
+      await api.revokeAgentKey(id);
+      setFreshApiKey(null);
+      await refreshExtras();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not revoke the key");
+    }
   }
-
-  const bothEnabled =
-    !!providers &&
-    ((providers.upiEnabled ? 1 : 0) +
-      (providers.cardsEnabled ? 1 : 0) +
-      (providers.otherEnabled ? 1 : 0) >=
-      2);
 
   return (
     <div className="max-w-lg pb-16">
       <h1 className="font-display text-3xl font-semibold">Go-live setup</h1>
       <p className="mt-2 text-[var(--nx-muted)]">
-        VPA → branding → test payment. Money settles to your account; NXPayment is software.
+        Add the UPI ID that should receive the money, then your shop name.
       </p>
 
-      {/* Disabled until the saved values arrive, or they would overwrite what is being typed. */}
-      <fieldset disabled={!saved} className="mt-8 space-y-4">
-        <Field label="Primary UPI VPA">
+      <fieldset className="mt-8 space-y-4" disabled={!saved}>
+        <Field label="Your UPI ID">
           <Input
             value={form.primaryVpa}
             onChange={(e) => setForm({ ...form, primaryVpa: e.target.value })}
             placeholder="shop@upi"
           />
         </Field>
-        <Field label="Secondary VPA (fallback)">
-          <Input
-            value={form.secondaryVpa}
-            onChange={(e) => setForm({ ...form, secondaryVpa: e.target.value })}
-            placeholder="optional@upi"
-          />
-        </Field>
-        <Field label="Display name (UPI pn=)">
+        <Field label="Shop name (customers see this when they pay)">
           <Input
             value={form.displayName}
             onChange={(e) => setForm({ ...form, displayName: e.target.value })}
@@ -159,12 +134,6 @@ export default function OnboardingPage() {
             onChange={(e) => setForm({ ...form, brandName: e.target.value })}
           />
         </Field>
-        <Field label="Accent color">
-          <Input
-            value={form.accentColor}
-            onChange={(e) => setForm({ ...form, accentColor: e.target.value })}
-          />
-        </Field>
         <Field label="Webhook URL (optional)">
           <Input
             value={form.webhookUrl}
@@ -172,35 +141,15 @@ export default function OnboardingPage() {
             placeholder="https://your.store/hooks/nxpayment"
           />
         </Field>
+        {saved?.webhookUrl && (
+          <WebhookSecret example={saved.webhookSecretIsExample} unreadable={saved.webhookSecretUnreadable} />
+        )}
         {error && <p className="text-sm text-[#9B2C2C]">{error}</p>}
         {message && <p className="text-sm text-[var(--nx-accent)]">{message}</p>}
         <Button size="lg" disabled={loading} onClick={save}>
           {loading ? "Saving…" : "Save & continue"}
         </Button>
       </fieldset>
-
-      <section className="mt-12 border-t border-[var(--nx-mist)] pt-8">
-        <h2 className="font-display text-xl font-semibold">How customers pay</h2>
-        <p className="mt-1 text-sm text-[var(--nx-muted)]">
-          UPI is on by default. Cards are coming soon — no maze of settings.
-        </p>
-        <div className="mt-4 space-y-3">
-          <ToggleRow
-            label="UPI (direct to your VPA)"
-            hint="Recommended — no licensed PA needed"
-            checked={providers?.upiEnabled ?? true}
-            onChange={(on) => patchProviders({ upiEnabled: on, primaryProvider: "upi_direct" })}
-          />
-          <ToggleRow
-            label="Cards"
-            hint="Coming soon — Visa / Mastercard partner stubs"
-            checked={providers?.cardsEnabled ?? false}
-            onChange={(on) => patchProviders({ cardsEnabled: on })}
-          />
-        </div>
-      </section>
-
-      <AutoConfirmSetup />
 
       <section className="mt-10 border-t border-[var(--nx-mist)] pt-8">
         <h2 className="font-display text-xl font-semibold">Shopping agents</h2>
@@ -215,7 +164,7 @@ export default function OnboardingPage() {
             onChange={toggleAgents}
           />
           {agentsEnabled && (
-            <div className="rounded-md bg-[var(--nx-mist)]/60 p-4 text-sm">
+            <div className="rounded-md bg-[var(--nx-mist)] p-4 text-sm">
               {freshApiKey ? (
                 <div className="space-y-2">
                   <p className="font-medium text-[var(--nx-ink)]">Copy your API key now</p>
@@ -226,7 +175,7 @@ export default function OnboardingPage() {
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => navigator.clipboard?.writeText(freshApiKey)}
+                    onClick={() => copyText(freshApiKey)}
                   >
                     Copy
                   </Button>
@@ -261,56 +210,94 @@ export default function OnboardingPage() {
         </div>
       </section>
 
-      <section className="mt-10 border-t border-[var(--nx-mist)] pt-6">
-        <button
-          type="button"
-          className="text-sm text-[var(--nx-muted)] underline"
-          onClick={() => setShowAdvanced((v) => !v)}
-        >
-          {showAdvanced ? "Hide advanced" : "Advanced"}
-        </button>
-        {showAdvanced && providers && (
-          <div className="mt-4 space-y-3">
-            <ToggleRow
-              label="Other providers"
-              hint="Authorize.net stub — not configured"
-              checked={providers.otherEnabled}
-              onChange={(on) => patchProviders({ otherEnabled: on })}
-            />
-            {bothEnabled && (
-              <Field label="Backup provider (optional)">
-                <select
-                  className="w-full rounded-md border border-[var(--nx-mist)] bg-[var(--nx-paper)] px-3 py-2 text-sm"
-                  value={providers.backupProvider ?? ""}
-                  onChange={(e) =>
-                    patchProviders({
-                      backupProvider: e.target.value || null,
-                    })
-                  }
-                >
-                  <option value="">None</option>
-                  {providers.providers
-                    .filter((p) => p.id !== providers.primaryProvider)
-                    .map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.label}
-                      </option>
-                    ))}
-                </select>
-              </Field>
-            )}
-            <p className="text-xs text-[var(--nx-muted)]">
-              Primary is UPI. Card / other rails stay stubs until a partner is wired.
-            </p>
-          </div>
-        )}
-      </section>
+      <AutoConfirmSetup />
 
       {saved && (
         <p className="mt-6 text-xs text-[var(--nx-muted)]">
-          TTL {Math.round(saved.paymentTtlMs / 1000)}s · updated {saved.updatedAt}
+          A payment stays open for {Math.round(saved.paymentTtlMs / 60_000)} minutes. Last saved{" "}
+          {formatDateTime(saved.updatedAt)}.
         </p>
       )}
     </div>
+  );
+}
+
+/** The other system checks this secret to know a webhook really came from this shop. */
+function WebhookSecret({ example, unreadable }: { example: boolean; unreadable?: boolean }) {
+  const [secret, setSecret] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = (get: () => Promise<{ secret: string }>) =>
+    get()
+      .then((r) => setSecret(r.secret))
+      .catch((e) => setError(e.message));
+
+  return (
+    <div className="rounded-md bg-[var(--nx-mist)] p-3 text-sm">
+      {unreadable && (
+        <p className="mb-2 text-[#9B2C2C]">
+          The signing key could not be read. Restore the key file next to the database, or set SECRETS_KEY, then
+          start again.
+        </p>
+      )}
+      {example && !secret && !unreadable && (
+        <p className="mb-2 text-[#9B2C2C]">
+          Your webhook uses the public example secret, so anyone could fake it. Make a new one and update
+          your store.
+        </p>
+      )}
+      {secret && <code className="mb-2 block break-all text-xs">{secret}</code>}
+      {error && <p className="mb-2 text-[#9B2C2C]">{error}</p>}
+      <div className="flex gap-2">
+        <Button type="button" size="sm" variant="outline" onClick={() => load(api.getWebhookSecret)}>
+          Show webhook secret
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            if (window.confirm("Make a new secret? Your store must be updated with it.")) void load(api.rotateWebhookSecret);
+          }}
+        >
+          Make new
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="block text-sm font-medium">
+      {label}
+      <div className="mt-1.5">{children}</div>
+    </label>
+  );
+}
+
+function ToggleRow({
+  label,
+  hint,
+  checked,
+  onChange,
+}: {
+  label: string;
+  hint?: string;
+  checked: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <label className="flex cursor-pointer items-start justify-between gap-4 rounded-md border border-[var(--nx-mist)] px-3 py-3">
+      <span>
+        <span className="block text-sm font-medium text-[var(--nx-ink)]">{label}</span>
+        {hint && <span className="mt-0.5 block text-xs text-[var(--nx-muted)]">{hint}</span>}
+      </span>
+      <input
+        type="checkbox"
+        className="mt-1 h-4 w-4 accent-[var(--nx-accent)]"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+    </label>
   );
 }

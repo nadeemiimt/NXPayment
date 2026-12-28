@@ -1,15 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, type PendingAssistRow } from "@/lib/api";
-import { formatInr } from "@/lib/utils";
+import { usePoll } from "@/lib/use-poll";
+import { formatDateTime, formatInr, parseRupees } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { WhatsAppInvite } from "@/components/whatsapp-invite";
-
-/** Matches HIGH_RISK_SCORE in the API, which also raises an alert at this score. */
-const HIGH_RISK_SCORE = 60;
 
 function confidenceTone(c: string): string {
   if (c === "high") return "text-[#1B7A3D]";
@@ -20,6 +18,8 @@ function confidenceTone(c: string): string {
 export default function PendingPage() {
   const router = useRouter();
   const [rows, setRows] = useState<PendingAssistRow[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [offline, setOffline] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [creditInr, setCreditInr] = useState("");
@@ -28,13 +28,17 @@ export default function PendingPage() {
   const refresh = useCallback(async () => {
     const r = await api.pendingAssist();
     setRows(r.payments);
+    setLoaded(true);
   }, []);
 
-  useEffect(() => {
-    refresh().catch((e) => setError(e.message));
-    const t = setInterval(() => refresh().catch(() => {}), 2000);
-    return () => clearInterval(t);
-  }, [refresh]);
+  usePoll(async () => {
+    try {
+      await refresh();
+      setOffline(null);
+    } catch (e) {
+      setOffline((e as Error).message);
+    }
+  }, 2000);
 
   async function act(row: PendingAssistRow, kind: "confirm" | "reject") {
     setBusyId(row.payment.id);
@@ -60,9 +64,10 @@ export default function PendingPage() {
     <div>
       <h1 className="font-display text-3xl font-semibold">Pending confirms</h1>
       <p className="mt-2 text-[var(--nx-muted)]">
-        Confirm once you see the money in your bank. Credits from Gmail, your phone, or typed in
-        below are matched to these payments.
+        Confirm only when your bank or UPI app shows the money. Type in a credit you received and
+        NXPayment finds the matching payment.
       </p>
+      {offline && <p className="mt-3 text-sm text-[#9B2C2C]">{offline}</p>}
       {error && <p className="mt-3 text-sm text-[#9B2C2C]">{error}</p>}
 
       <form
@@ -70,8 +75,8 @@ export default function PendingPage() {
         onSubmit={async (e) => {
           e.preventDefault();
           setError(null);
-          const amountPaise = Math.round(Number(creditInr) * 100);
-          if (!Number.isFinite(amountPaise) || amountPaise <= 0) {
+          const amountPaise = parseRupees(creditInr);
+          if (amountPaise === null) {
             setError("Enter a valid credit amount");
             return;
           }
@@ -79,6 +84,7 @@ export default function PendingPage() {
             await api.recordObservedCredit({
               amountPaise,
               utr: utr.trim() || null,
+              source: "manual",
             });
             setCreditInr("");
             setUtr("");
@@ -91,13 +97,13 @@ export default function PendingPage() {
         <Input
           type="number"
           step="0.01"
-          placeholder="Observed credit ₹"
+          placeholder="Amount received ₹"
           value={creditInr}
           onChange={(e) => setCreditInr(e.target.value)}
           required
         />
         <Input
-          placeholder="UTR (optional)"
+          placeholder="UTR / reference (optional)"
           value={utr}
           onChange={(e) => setUtr(e.target.value)}
         />
@@ -107,9 +113,9 @@ export default function PendingPage() {
       </form>
 
       <div className="mt-8 space-y-4">
-        {rows.length === 0 && (
+        {loaded && rows.length === 0 && (
           <p className="rounded-xl border border-dashed border-[var(--nx-line)] px-4 py-10 text-center text-[var(--nx-muted)]">
-            No payments waiting. Open checkout to create a test payment.
+            No payments waiting.
           </p>
         )}
         {rows.map(({ payment: p, assist }) => (
@@ -126,22 +132,11 @@ export default function PendingPage() {
                   {formatInr(p.amountPaise)}
                 </p>
                 <p className="mt-2 text-sm text-[var(--nx-muted)]">
-                  {p.note || p.merchantOrderId || p.id} · {p.status} · expires{" "}
-                  {new Date(p.expiresAt).toLocaleTimeString()}
+                  {p.note || p.merchantOrderId || p.id} · open until {formatDateTime(p.expiresAt)}
                 </p>
-                <p className={`mt-2 text-sm font-medium ${confidenceTone(assist.confidence)}`}>
-                  {assist.message}
-                </p>
-                {assist.sameAmountCount > 1 && (
-                  <p className="mt-1 text-sm text-[#9B2C2C]">
-                    {assist.sameAmountCount} open payments have this amount. These are never
-                    confirmed automatically.
-                  </p>
-                )}
-                {(p.riskScore ?? 0) >= HIGH_RISK_SCORE && (
-                  <p className="mt-1 text-sm text-[#9B2C2C]">
-                    Unusual payment. Check the money arrived before you confirm.
-                  </p>
+                <p className={`mt-2 text-sm font-medium ${confidenceTone(assist.confidence)}`}>{assist.message}</p>
+                {(p.riskScore ?? 0) >= 60 && (
+                  <p className="mt-1 text-sm text-[#9B2C2C]">This payment looks unusual. Check it before you confirm.</p>
                 )}
               </div>
               <div className="flex flex-wrap gap-2">
@@ -152,6 +147,7 @@ export default function PendingPage() {
                 >
                   Confirm & print
                 </Button>
+                <WhatsAppInvite payment={p} />
                 <Button
                   size="lg"
                   variant="danger"
@@ -160,7 +156,6 @@ export default function PendingPage() {
                 >
                   Reject
                 </Button>
-                <WhatsAppInvite payment={p} />
               </div>
             </div>
           </article>

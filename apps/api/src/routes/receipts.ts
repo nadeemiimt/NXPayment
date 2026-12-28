@@ -4,7 +4,6 @@ import {
   buildEscPosBinary,
   buildReceipt,
   getReceiptSettings,
-  sendToPrintBridge,
   updateReceiptSettings,
 } from "../services/receipts.js";
 
@@ -20,7 +19,7 @@ export async function receiptRoutes(app: FastifyInstance) {
     return { receipt: getReceiptSettings() };
   });
 
-  app.put("/api/merchant/receipt-settings", async (req, reply) => {
+  app.put("/api/merchant/receipt-settings", { config: { access: "owner" } }, async (req, reply) => {
     const parsed = settingsSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: "invalid_body", details: parsed.error.flatten() });
@@ -47,12 +46,5 @@ export async function receiptRoutes(app: FastifyInstance) {
         `attachment; filename="nxpayment-${id.slice(0, 8)}.bin"`
       )
       .send(buf);
-  });
-
-  app.post("/api/merchant/payments/:id/receipt/bridge-print", async (req, reply) => {
-    const { id } = req.params as { id: string };
-    const receipt = buildReceipt(id);
-    if (!receipt) return reply.code(404).send({ error: "not_found" });
-    return { bridge: sendToPrintBridge(id), receipt };
   });
 }

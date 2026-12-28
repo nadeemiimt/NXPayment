@@ -1,9 +1,9 @@
 import { getDb } from "../db/schema.js";
+import { istDateTime } from "../lib/ist.js";
 import {
   centerLine,
   charsPerLine,
   encodeEscPosReceipt,
-  formatInrPlain,
   moneyLine,
   separator,
   type PaperWidthMm,
@@ -19,11 +19,6 @@ export interface ReceiptSettingsDto {
   footerText: string | null;
   thankYouText: string | null;
   updatedAt: string;
-  /** Local USB/network bridge for silent ESC/POS — Slice 1 stub. */
-  printBridge: {
-    status: "stub";
-    note: string;
-  };
 }
 
 interface ReceiptSettingsRow {
@@ -51,9 +46,10 @@ export interface ReceiptDto {
   note: string | null;
   merchantOrderId: string | null;
   receivingVpa: string;
-  paidBy: string;
-  /** UTR / bank ref if captured later — Slice 1 usually null */
+  /** Bank reference of the credit it was matched to, if any. */
   utr: string | null;
+  paidBy: string | null;
+  discountPaise: number;
   upiRef: string | null;
   gst: {
     ratePercent: number | null;
@@ -68,7 +64,6 @@ export interface ReceiptDto {
   thankYouText: string | null;
   paperWidthMm: PaperWidthMm;
   textLines: string[];
-  printBridge: ReceiptSettingsDto["printBridge"];
 }
 
 export function getReceiptSettings(): ReceiptSettingsDto {
@@ -81,10 +76,6 @@ export function getReceiptSettings(): ReceiptSettingsDto {
     footerText: row.footer_text,
     thankYouText: row.thank_you_text,
     updatedAt: row.updated_at,
-    printBridge: {
-      status: "stub",
-      note: "Silent ESC/POS via local USB/network bridge is not wired in Slice 1 — use browser Print or download .bin",
-    },
   };
 }
 
@@ -128,7 +119,8 @@ interface PaymentReceiptRow {
   sgst_paise: number | null;
   igst_paise: number | null;
   gst_rate_percent: number | null;
-  method: "upi" | "cash" | "card_counter";
+  discount_paise: number;
+  method: string;
 }
 
 export function buildReceipt(paymentId: string): ReceiptDto | null {
@@ -159,6 +151,13 @@ export function buildReceipt(paymentId: string): ReceiptDto | null {
     rate_paise: number;
   }>;
 
+  const utr =
+    (
+      getDb()
+        .prepare("SELECT utr FROM observed_credits WHERE matched_payment_id = ? AND utr IS NOT NULL")
+        .get(paymentId) as { utr: string } | undefined
+    )?.utr ?? null;
+
   const lines: ReceiptLineItem[] = [];
   if (saleRows.length > 0) {
     for (const s of saleRows) {
@@ -171,7 +170,7 @@ export function buildReceipt(paymentId: string): ReceiptDto | null {
   } else if (row.note) {
     lines.push({ label: row.note, amountPaise: row.amount_paise });
   } else {
-    lines.push({ label: row.method === "upi" ? "Sale / UPI payment" : "Sale", amountPaise: row.amount_paise });
+    lines.push({ label: "Sale / UPI payment", amountPaise: row.amount_paise });
   }
 
   const hasGst =
@@ -195,7 +194,7 @@ export function buildReceipt(paymentId: string): ReceiptDto | null {
   textLines.push(centerLine(shopName, width));
   textLines.push(centerLine(merchant.brandName, width));
   textLines.push(separator(width));
-  textLines.push(centerLine(new Date(paymentAt).toLocaleString("en-IN"), width));
+  textLines.push(centerLine(istDateTime(paymentAt), width));
   textLines.push(`Status: ${row.status}`.slice(0, width));
   textLines.push(`Txn: ${row.id}`.slice(0, width));
   if (row.merchant_order_id) {
@@ -226,15 +225,15 @@ export function buildReceipt(paymentId: string): ReceiptDto | null {
   }
 
   textLines.push(separator(width));
+  if (row.discount_paise > 0) {
+    textLines.push(moneyLine("Points discount", -row.discount_paise, width));
+  }
   textLines.push(moneyLine("TOTAL", row.amount_paise, width));
+  textLines.push(`UPI: ${row.receiving_vpa}`.slice(0, width));
   const paidBy =
-    row.method === "cash"
-      ? "Paid by cash"
-      : row.method === "card_counter"
-        ? "Paid by card"
-        : `UPI: ${row.receiving_vpa}`;
-  textLines.push(paidBy.slice(0, width));
-  // UTR not captured in Slice 1 payment model — leave null; show placeholder only if present
+    row.method === "cash" ? "Paid by cash" : row.method === "card_counter" ? "Paid by card" : null;
+  if (paidBy) textLines.push(paidBy);
+  if (utr) textLines.push(`UTR: ${utr}`.slice(0, width));
   textLines.push(separator(width));
   const thanks = settings.thankYouText || "Thank you! Visit again.";
   textLines.push(centerLine(thanks, width));
@@ -251,8 +250,9 @@ export function buildReceipt(paymentId: string): ReceiptDto | null {
     note: row.note,
     merchantOrderId: row.merchant_order_id,
     receivingVpa: row.receiving_vpa,
+    utr,
     paidBy,
-    utr: null,
+    discountPaise: row.discount_paise,
     upiRef: row.id,
     gst,
     lines,
@@ -261,7 +261,6 @@ export function buildReceipt(paymentId: string): ReceiptDto | null {
     thankYouText: settings.thankYouText,
     paperWidthMm: settings.paperWidthMm,
     textLines,
-    printBridge: settings.printBridge,
   };
 }
 
@@ -274,19 +273,3 @@ export function buildEscPosBinary(paymentId: string): Buffer | null {
     cut: true,
   });
 }
-
-/** Stub: would POST bytes to a local agent. Always returns not_connected in Slice 1. */
-export function sendToPrintBridge(_paymentId: string): {
-  ok: false;
-  status: "stub_not_connected";
-  message: string;
-} {
-  return {
-    ok: false,
-    status: "stub_not_connected",
-    message:
-      "Local ESC/POS print bridge is a Slice 1 stub. Use browser Print or download the .bin file.",
-  };
-}
-
-export { formatInrPlain };

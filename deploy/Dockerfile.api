@@ -11,5 +11,5 @@ COPY apps/api ./
 COPY packages/shared /app/packages/shared
 
 ENV DB_PATH=/data/nxpayment.sqlite
-EXPOSE 3847
+EXPOSE 3847 4380
 CMD ["npm", "run", "start"]

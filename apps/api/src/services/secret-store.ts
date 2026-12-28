@@ -34,6 +34,13 @@ export function getSecret(key: SecretKey): string | null {
   return tryDecryptSecret(readRow(key)?.value_enc) || process.env[key]?.trim() || null;
 }
 
+/** A saved value exists but neither the current key nor the old admin token can read it. */
+export function secretUnreadable(key: SecretKey): boolean {
+  const row = readRow(key);
+  if (!row) return false;
+  return tryDecryptSecret(row.value_enc) == null && !process.env[key]?.trim();
+}
+
 export function setSecret(key: SecretKey, value: string): void {
   const plain = value.trim();
   if (!plain) throw new Error(`${key} is empty`);
