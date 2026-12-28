@@ -22,6 +22,7 @@ export interface InventoryItemDto {
   locationName: string | null;
   name: string;
   sku: string | null;
+  barcode: string | null;
   /** Stock in base units for weight items (g/ml), pieces for unit items. */
   qty: number;
   /** Display stock for weight items (converted to weight_unit). */
@@ -46,6 +47,7 @@ interface ItemRow {
   location_id: string | null;
   name: string;
   sku: string | null;
+  barcode: string | null;
   qty: number;
   unit_price_paise: number | null;
   bulk_qty: number | null;
@@ -123,6 +125,7 @@ function attachPricing(row: ItemRow, projectSellQty?: number): InventoryItemDto 
     locationName: row.location_name ?? null,
     name: row.name,
     sku: row.sku,
+    barcode: row.barcode ?? null,
     qty: row.qty,
     qtyDisplay,
     unitPricePaise: row.unit_price_paise,
@@ -160,8 +163,8 @@ export function listInventory(
   let where = `i.shop_id = ? AND i.deleted_at IS NULL`;
   const params: unknown[] = [shopId];
   if (q) {
-    where += ` AND (i.name LIKE ? OR IFNULL(i.sku,'') LIKE ?)`;
-    params.push(`%${q}%`, `%${q}%`);
+    where += ` AND (i.name LIKE ? OR IFNULL(i.sku,'') LIKE ? OR IFNULL(i.barcode,'') LIKE ?)`;
+    params.push(`%${q}%`, `%${q}%`, `%${q}%`);
   }
 
   const total = (
@@ -207,10 +210,44 @@ export function getInventoryItem(
   return row ? attachPricing(row, projectSellQty) : null;
 }
 
+export function normalizeBarcode(raw: string | null | undefined): string | null {
+  const value = raw?.trim() ?? "";
+  return value ? value : null;
+}
+
+function barcodeTaken(shopId: string, barcode: string, exceptId?: string): boolean {
+  const row = getDb()
+    .prepare(
+      `SELECT id FROM inventory_items
+       WHERE shop_id = ? AND deleted_at IS NULL AND barcode = ? AND id != ?`
+    )
+    .get(shopId, barcode, exceptId ?? "") as { id: string } | undefined;
+  return !!row;
+}
+
+/** Exact barcode match, then an older item whose SKU is that code. */
+export function findInventoryByBarcode(shopId: string, code: string): InventoryItemDto | null {
+  const barcode = normalizeBarcode(code);
+  if (!barcode) return null;
+  const row = getDb()
+    .prepare(
+      `SELECT i.*, l.name as location_name
+       FROM inventory_items i
+       LEFT JOIN locations l ON l.id = i.location_id AND l.deleted_at IS NULL
+       WHERE i.shop_id = ? AND i.deleted_at IS NULL
+         AND (i.barcode = ? OR i.sku = ?)
+       ORDER BY CASE WHEN i.barcode = ? THEN 0 ELSE 1 END
+       LIMIT 1`
+    )
+    .get(shopId, barcode, barcode, barcode) as ItemRow | undefined;
+  return row ? attachPricing(row) : null;
+}
+
 export function createInventoryItem(input: {
   shopId: string;
   name: string;
   sku?: string | null;
+  barcode?: string | null;
   qty?: number;
   /** For weight items: qty in display unit; stored as base. */
   qtyDisplay?: number;
@@ -252,15 +289,20 @@ export function createInventoryItem(input: {
 
   if (qty < 0) throw new Error("Stock cannot be negative");
 
+  const barcode = normalizeBarcode(input.barcode);
+  if (barcode && barcodeTaken(input.shopId, barcode)) {
+    throw new Error(`Barcode ${barcode} is already on another item.`);
+  }
+
   const id = `inv_${nanoid(10)}`;
   const now = new Date().toISOString();
   getDb()
     .prepare(
       `INSERT INTO inventory_items (
-        id, shop_id, location_id, name, sku, qty, unit_price_paise,
+        id, shop_id, location_id, name, sku, barcode, qty, unit_price_paise,
         bulk_qty, bulk_cost_paise, pack_size, batch_no, expiry_date,
         sale_mode, weight_unit, created_at, updated_at, deleted_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
     )
     .run(
       id,
@@ -268,6 +310,7 @@ export function createInventoryItem(input: {
       input.locationId ?? null,
       input.name,
       input.sku ?? null,
+      barcode,
       qty,
       input.unitPricePaise,
       input.bulkQty,
@@ -288,6 +331,7 @@ export function updateInventoryItem(
   input: {
     name?: string;
     sku?: string | null;
+    barcode?: string | null;
     qty?: number;
     qtyDisplay?: number;
     unitPricePaise?: number;
@@ -317,9 +361,16 @@ export function updateInventoryItem(
 
   if (qty < 0) throw new Error("Stock cannot be negative");
 
+  const barcode =
+    input.barcode !== undefined ? normalizeBarcode(input.barcode) : current.barcode;
+  if (barcode && barcodeTaken(current.shopId, barcode, id)) {
+    throw new Error(`Barcode ${barcode} is already on another item.`);
+  }
+
   const next = {
     name: input.name ?? current.name,
     sku: input.sku !== undefined ? input.sku : current.sku,
+    barcode,
     qty,
     unitPricePaise:
       input.unitPricePaise !== undefined
@@ -357,7 +408,7 @@ export function updateInventoryItem(
   getDb()
     .prepare(
       `UPDATE inventory_items SET
-        name = ?, sku = ?, qty = ?, unit_price_paise = ?,
+        name = ?, sku = ?, barcode = ?, qty = ?, unit_price_paise = ?,
         bulk_qty = ?, bulk_cost_paise = ?, location_id = ?,
         pack_size = ?, batch_no = ?, expiry_date = ?,
         sale_mode = ?, weight_unit = ?, updated_at = ?
@@ -366,6 +417,7 @@ export function updateInventoryItem(
     .run(
       next.name,
       next.sku,
+      next.barcode,
       next.qty,
       next.unitPricePaise,
       next.bulkQty,

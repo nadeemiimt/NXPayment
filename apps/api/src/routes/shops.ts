@@ -3,12 +3,14 @@ import { z } from "zod";
 import {
   createInventoryItem,
   deleteInventoryItem,
+  findInventoryByBarcode,
   getInventoryItem,
   listInventory,
   previewPricing,
   updateInventoryItem,
   type InventoryItemDto,
 } from "../services/inventory.js";
+import { applyInventoryImport, previewInventoryImport } from "../services/inventory-import.js";
 import { SameAmountInProgressError } from "../services/payments.js";
 import { MarginGuardError, quickSale } from "../services/sales.js";
 import {
@@ -54,6 +56,7 @@ const inventorySchema = z.object({
   shopId: z.string().min(1).optional(),
   name: z.string().min(1).max(256),
   sku: z.string().max(64).nullable().optional(),
+  barcode: z.string().max(64).nullable().optional(),
   qty: z.number().nonnegative().optional(),
   qtyDisplay: z.number().nonnegative().optional(),
   unitPricePaise: z.number().int().nonnegative(),
@@ -192,6 +195,20 @@ export async function shopRoutes(app: FastifyInstance) {
     }
   });
 
+  const importBody = z.object({
+    shopId: z.string().min(1).optional(),
+    filename: z.string().min(1).max(256),
+    contentBase64: z.string().min(1),
+  });
+
+  function decodeImport(body: z.infer<typeof importBody>): { shopId: string; filename: string; buffer: Buffer } {
+    const shopId = resolveShopId(body.shopId);
+    const buffer = Buffer.from(body.contentBase64, "base64");
+    if (buffer.length === 0) throw new Error("The file is empty.");
+    if (buffer.length > 2_000_000) throw new Error("The file is larger than 2 MB.");
+    return { shopId, filename: body.filename, buffer };
+  }
+
   app.get("/api/merchant/inventory", STAFF, async (req, reply) => {
     const q = req.query as {
       shopId?: string;
@@ -223,6 +240,47 @@ export async function shopRoutes(app: FastifyInstance) {
       return reply.code(201).send({ item });
     } catch (err) {
       return reply.code(400).send({ error: "create_failed", message: (err as Error).message });
+    }
+  });
+
+  app.get("/api/merchant/inventory/lookup", STAFF, async (req, reply) => {
+    const q = req.query as { shopId?: string; barcode?: string };
+    try {
+      const shopId = resolveShopId(q.shopId);
+      const barcode = (q.barcode ?? "").trim();
+      if (!barcode) {
+        return reply.code(400).send({ error: "invalid_query", message: "Scan or type a barcode." });
+      }
+      const item = findInventoryByBarcode(shopId, barcode);
+      return { item: item ? forRole(req, item) : null, barcode };
+    } catch (err) {
+      return reply.code(400).send({ error: "bad_shop", message: (err as Error).message });
+    }
+  });
+
+  app.post("/api/merchant/inventory/import/preview", { bodyLimit: 4_000_000 }, async (req, reply) => {
+    const parsed = importBody.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "invalid_body", details: parsed.error.flatten() });
+    }
+    try {
+      const { shopId, filename, buffer } = decodeImport(parsed.data);
+      return await previewInventoryImport(shopId, filename, buffer);
+    } catch (err) {
+      return reply.code(400).send({ error: "preview_failed", message: (err as Error).message });
+    }
+  });
+
+  app.post("/api/merchant/inventory/import", { bodyLimit: 4_000_000 }, async (req, reply) => {
+    const parsed = importBody.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "invalid_body", details: parsed.error.flatten() });
+    }
+    try {
+      const { shopId, filename, buffer } = decodeImport(parsed.data);
+      return await applyInventoryImport(shopId, filename, buffer);
+    } catch (err) {
+      return reply.code(400).send({ error: "import_failed", message: (err as Error).message });
     }
   });
 

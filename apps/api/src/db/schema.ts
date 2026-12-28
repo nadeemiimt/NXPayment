@@ -40,7 +40,7 @@ function hasColumn(database: Db, table: string, column: string): boolean {
   return cols.some((c) => c.name === column);
 }
 
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 function hasTable(database: Db, name: string): boolean {
   return !!database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
@@ -186,6 +186,7 @@ function migrate(database: Db) {
       location_id TEXT,
       name TEXT NOT NULL,
       sku TEXT,
+      barcode TEXT,
       qty REAL NOT NULL DEFAULT 0,
       unit_price_paise INTEGER,
       bulk_qty REAL,
@@ -345,6 +346,14 @@ function migrate(database: Db) {
   if (!hasColumn(database, "inventory_items", "weight_unit")) {
     database.exec(`ALTER TABLE inventory_items ADD COLUMN weight_unit TEXT`);
   }
+  if (!hasColumn(database, "inventory_items", "barcode")) {
+    database.exec(`ALTER TABLE inventory_items ADD COLUMN barcode TEXT`);
+  }
+  database.exec(
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_inventory_barcode
+     ON inventory_items(shop_id, barcode)
+     WHERE barcode IS NOT NULL AND barcode != '' AND deleted_at IS NULL`
+  );
   if (!hasColumn(database, "payments", "shop_id")) {
     database.exec(`ALTER TABLE payments ADD COLUMN shop_id TEXT`);
   }

@@ -220,6 +220,7 @@ export interface InventoryItem {
   locationName: string | null;
   name: string;
   sku: string | null;
+  barcode: string | null;
   qty: number;
   qtyDisplay: number | null;
   unitPricePaise: number | null;
@@ -243,6 +244,26 @@ export interface InventoryPage {
   pageSize: number;
   total: number;
   totalPages: number;
+}
+
+export interface InventoryImportRow {
+  row: number;
+  name: string;
+  barcode: string;
+  price: string;
+  cost: string;
+  stock: string;
+  unit: string;
+  action: "add" | "update" | "error";
+  error: string | null;
+  existingId: string | null;
+}
+
+export interface InventoryImportPreview {
+  rows: InventoryImportRow[];
+  addCount: number;
+  updateCount: number;
+  errorCount: number;
 }
 
 export interface StorageSettings {
@@ -642,6 +663,23 @@ export const api = {
     const qs = params.toString();
     return request<InventoryPage>(`/api/merchant/inventory${qs ? `?${qs}` : ""}`);
   },
+  lookupInventory: (barcode: string, shopId?: string) => {
+    const params = new URLSearchParams({ barcode });
+    if (shopId) params.set("shopId", shopId);
+    return request<{ item: InventoryItem | null; barcode: string }>(
+      `/api/merchant/inventory/lookup?${params}`
+    );
+  },
+  previewInventoryImport: (body: { filename: string; contentBase64: string; shopId?: string }) =>
+    request<InventoryImportPreview>("/api/merchant/inventory/import/preview", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  applyInventoryImport: (body: { filename: string; contentBase64: string; shopId?: string }) =>
+    request<{ added: number; updated: number; skipped: number; items: InventoryItem[] }>(
+      "/api/merchant/inventory/import",
+      { method: "POST", body: JSON.stringify(body) }
+    ),
   createInventory: (body: Record<string, unknown>) =>
     request<{ item: InventoryItem }>("/api/merchant/inventory", {
       method: "POST",
