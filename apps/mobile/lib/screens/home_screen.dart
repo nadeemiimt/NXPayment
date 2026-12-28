@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../models/payment.dart';
 import '../services/api.dart';
+import '../services/bank_alerts.dart';
+import 'bank_alerts_screen.dart';
 import 'pending_screen.dart';
 import 'tally_screen.dart';
 
@@ -113,6 +115,20 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               child: const Text('Open tally'),
             ),
+            if (BankAlerts.isSupported) ...[
+              const SizedBox(height: 12),
+              OutlinedButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => BankAlertsScreen(apiUrl: widget.apiUrl),
+                  ),
+                ),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(52),
+                ),
+                child: const Text('Bank SMS auto-confirm'),
+              ),
+            ],
           ],
         ),
       ),

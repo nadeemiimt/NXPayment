@@ -48,7 +48,7 @@ function NavLinks({
             key={l.href}
             href={l.href}
             className={cn(
-              "nx-tap inline-flex items-center rounded-md px-3 text-sm whitespace-nowrap",
+              "nx-tap inline-flex items-center rounded-md px-3 text-sm whitespace-nowrap md:px-2.5",
               active
                 ? "bg-[var(--nx-ink)] text-[var(--nx-paper)]"
                 : "text-[var(--nx-muted)] hover:bg-[var(--nx-mist)] hover:text-[var(--nx-ink)]"
@@ -114,8 +114,8 @@ export function MerchantNav() {
         </div>
       </div>
 
-      <nav data-merchant-nav className="hidden gap-1 overflow-x-auto pb-2 md:flex">
-        <NavLinks pathname={pathname} alertCount={alertCount} className="flex gap-1" />
+      <nav data-merchant-nav className="hidden pb-2 md:block">
+        <NavLinks pathname={pathname} alertCount={alertCount} className="flex flex-wrap gap-0.5" />
       </nav>
     </div>
   );

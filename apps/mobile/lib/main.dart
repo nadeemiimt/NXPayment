@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'screens/home_screen.dart';
 import 'screens/setup_screen.dart';
+import 'services/bank_alerts.dart';
 
 const _ink = Color(0xFF14201B);
 const _paper = Color(0xFFF3EFE6);
@@ -68,6 +69,7 @@ class _BootstrapState extends State<Bootstrap> {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('apiUrl', url);
     await prefs.setBool('configured', true);
+    if (BankAlerts.isSupported) await BankAlerts.setApiUrl(url);
     setState(() {
       _apiUrl = url;
       _ready = true;
