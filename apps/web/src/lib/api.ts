@@ -34,6 +34,8 @@ export interface Payment {
   expiresAt: string;
   confirmedAt: string | null;
   method?: "upi" | "cash" | "card_counter";
+  cashTenderedPaise?: number | null;
+  changePaise?: number | null;
   riskScore?: number;
   payCode?: string | null;
   discountPaise?: number;
@@ -104,6 +106,12 @@ export interface Tally {
   cancelledCount: number;
   paymentCount: number;
   totalSalesPaise: number;
+  cashSalesPaise: number;
+  upiSalesPaise: number;
+  cardSalesPaise: number;
+  cashCount: number;
+  upiCount: number;
+  cardCount: number;
 }
 
 export interface Shop {
@@ -313,6 +321,12 @@ export interface ReportTotals {
   igstPaise: number;
   taxablePaise: number;
   refundsPaise: number;
+  cashSalesPaise: number;
+  upiSalesPaise: number;
+  cardSalesPaise: number;
+  cashCount: number;
+  upiCount: number;
+  cardCount: number;
 }
 
 export interface ChartPoint {
@@ -523,8 +537,11 @@ export const api = {
     ),
   getWebhookSecret: () => request<{ secret: string }>("/api/merchant/webhook-secret"),
   rotateWebhookSecret: () => post<{ secret: string }>("/api/merchant/webhook-secret/rotate"),
-  payInPerson: (id: string, method: "cash" | "card_counter") =>
-    post<{ payment: Payment }>(`/api/payments/${id}/pay-in-person`, { method }),
+  payInPerson: (id: string, method: "cash" | "card_counter" | "upi", tenderedPaise?: number) =>
+    post<{ payment: Payment }>(`/api/payments/${id}/pay-in-person`, {
+      method,
+      ...(tenderedPaise == null ? {} : { tenderedPaise }),
+    }),
   getAutoConfirm: () => request<AutoConfirmStatus>("/api/merchant/matching"),
   updateAutoConfirm: (body: Partial<AutoConfirmStatus["settings"]>) =>
     put<AutoConfirmStatus>("/api/merchant/matching", body),
@@ -785,6 +802,8 @@ export interface Receipt {
   receivingVpa: string;
   utr: string | null;
   paidBy: string | null;
+  cashTenderedPaise: number | null;
+  changePaise: number | null;
   discountPaise: number;
   upiRef: string | null;
   gst: {

@@ -54,6 +54,8 @@ function createSchema(db: Db): void {
   for (const [column, ddl] of settings) addColumn(db, "merchant_config", column, ddl);
 
   addColumn(db, "payments", "method", "TEXT NOT NULL DEFAULT 'upi'");
+  addColumn(db, "payments", "cash_tendered_paise", "INTEGER");
+  addColumn(db, "payments", "change_paise", "INTEGER");
   addColumn(db, "payments", "risk_score", "INTEGER NOT NULL DEFAULT 0");
   addColumn(db, "payments", "risk_signals", "TEXT");
   addColumn(db, "payments", "pay_code", "TEXT");

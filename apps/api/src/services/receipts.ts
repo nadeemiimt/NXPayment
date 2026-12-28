@@ -49,6 +49,8 @@ export interface ReceiptDto {
   /** Bank reference of the credit it was matched to, if any. */
   utr: string | null;
   paidBy: string | null;
+  cashTenderedPaise: number | null;
+  changePaise: number | null;
   discountPaise: number;
   upiRef: string | null;
   gst: {
@@ -121,6 +123,8 @@ interface PaymentReceiptRow {
   gst_rate_percent: number | null;
   discount_paise: number;
   method: string;
+  cash_tendered_paise: number | null;
+  change_paise: number | null;
 }
 
 export function buildReceipt(paymentId: string): ReceiptDto | null {
@@ -229,11 +233,21 @@ export function buildReceipt(paymentId: string): ReceiptDto | null {
     textLines.push(moneyLine("Points discount", -row.discount_paise, width));
   }
   textLines.push(moneyLine("TOTAL", row.amount_paise, width));
-  textLines.push(`UPI: ${row.receiving_vpa}`.slice(0, width));
   const paidBy =
     row.method === "cash" ? "Paid by cash" : row.method === "card_counter" ? "Paid by card" : null;
+  if (row.method === "cash") {
+    textLines.push(moneyLine("Bill", row.amount_paise, width));
+    if (row.cash_tendered_paise != null) {
+      textLines.push(moneyLine("Cash given", row.cash_tendered_paise, width));
+    }
+    if (row.change_paise != null) {
+      textLines.push(moneyLine("Change", row.change_paise, width));
+    }
+  } else {
+    textLines.push(`UPI: ${row.receiving_vpa}`.slice(0, width));
+  }
   if (paidBy) textLines.push(paidBy);
-  if (utr) textLines.push(`UTR: ${utr}`.slice(0, width));
+  if (utr && row.method !== "cash") textLines.push(`UTR: ${utr}`.slice(0, width));
   textLines.push(separator(width));
   const thanks = settings.thankYouText || "Thank you! Visit again.";
   textLines.push(centerLine(thanks, width));
@@ -252,6 +266,8 @@ export function buildReceipt(paymentId: string): ReceiptDto | null {
     receivingVpa: row.receiving_vpa,
     utr,
     paidBy,
+    cashTenderedPaise: row.method === "cash" ? row.cash_tendered_paise : null,
+    changePaise: row.method === "cash" ? row.change_paise : null,
     discountPaise: row.discount_paise,
     upiRef: row.id,
     gst,

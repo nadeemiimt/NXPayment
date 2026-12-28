@@ -44,6 +44,8 @@ interface PaymentRow {
   discount_paise: number;
   agent_key_id: string | null;
   method: "upi" | "cash" | "card_counter";
+  cash_tendered_paise: number | null;
+  change_paise: number | null;
   risk_score: number;
   pay_code: string | null;
 }
@@ -67,6 +69,8 @@ function toDto(row: PaymentRow): PaymentDto {
     providerId: row.provider_id ?? "upi_direct",
     discountPaise: row.discount_paise,
     method: row.method,
+    cashTenderedPaise: row.cash_tendered_paise,
+    changePaise: row.change_paise,
     riskScore: row.risk_score,
     payCode: row.pay_code,
   };
@@ -406,13 +410,58 @@ function closeUnpaid(id: string, to: PaymentStatus, reason: string): PaymentDto 
   return payment;
 }
 
-/** Cash or card taken at the counter, then the same confirm path as UPI. */
-export async function settleInPerson(id: string, method: "cash" | "card_counter"): Promise<PaymentDto> {
+export class CashTenderError extends Error {
+  readonly code = "cash_tender";
+}
+
+/**
+ * Cash or card at the counter.
+ * Choosing cash only marks the sale, so a bank credit cannot confirm it.
+ * Cash is paid when the cashier enters what the customer gave.
+ */
+export async function settleInPerson(
+  id: string,
+  method: "cash" | "card_counter" | "upi",
+  tenderedPaise?: number
+): Promise<PaymentDto> {
   const row = getRow(id);
   if (!row) throw new Error("Payment not found");
   if (!OPEN.includes(row.status)) {
     throw new PaymentStateError(`This payment is already ${row.status.toLowerCase()}.`, row.status);
   }
+
+  if (method === "upi") {
+    getDb()
+      .prepare(
+        `UPDATE payments SET method = 'upi', cash_tendered_paise = NULL, change_paise = NULL, updated_at = ? WHERE id = ?`
+      )
+      .run(new Date().toISOString(), id);
+    return getPayment(id)!;
+  }
+
+  if (method === "cash" && tenderedPaise == null) {
+    getDb()
+      .prepare(`UPDATE payments SET method = 'cash', updated_at = ? WHERE id = ?`)
+      .run(new Date().toISOString(), id);
+    return getPayment(id)!;
+  }
+
+  if (method === "cash") {
+    if (tenderedPaise == null || !Number.isInteger(tenderedPaise) || tenderedPaise < 0) {
+      throw new CashTenderError("Enter the cash the customer gave.");
+    }
+    if (tenderedPaise < row.amount_paise) {
+      throw new CashTenderError("The customer gave less than the bill.");
+    }
+    const changePaise = tenderedPaise - row.amount_paise;
+    getDb()
+      .prepare(
+        `UPDATE payments SET method = 'cash', cash_tendered_paise = ?, change_paise = ?, updated_at = ? WHERE id = ?`
+      )
+      .run(tenderedPaise, changePaise, new Date().toISOString(), id);
+    return merchantConfirm(id);
+  }
+
   getDb().prepare(`UPDATE payments SET method = ?, updated_at = ? WHERE id = ?`).run(method, new Date().toISOString(), id);
   return merchantConfirm(id);
 }
@@ -462,6 +511,12 @@ export function getTally(fromIso: string, toIso: string, shopId?: string | null)
     cancelledCount: 0,
     paymentCount: 0,
     totalSalesPaise: 0,
+    cashSalesPaise: 0,
+    upiSalesPaise: 0,
+    cardSalesPaise: 0,
+    cashCount: 0,
+    upiCount: 0,
+    cardCount: 0,
   };
   for (const r of rows) {
     tally.paymentCount += r.cnt;
@@ -471,6 +526,27 @@ export function getTally(fromIso: string, toIso: string, shopId?: string | null)
     } else if (r.status === "FAILED") tally.failedCount = r.cnt;
     else if (r.status === "EXPIRED") tally.expiredCount = r.cnt;
     else if (r.status === "CANCELLED") tally.cancelledCount = r.cnt;
+  }
+  const byMethod = getDb()
+    .prepare(
+      `SELECT COALESCE(method, 'upi') as method, COUNT(*) as cnt,
+              COALESCE(SUM(amount_paise), 0) as sales
+       FROM payments
+       WHERE status = 'SUCCESS' AND ${REPORT_DATE_SQL} >= ? AND ${REPORT_DATE_SQL} <= ?${shopSql}
+       GROUP BY COALESCE(method, 'upi')`
+    )
+    .all(...params) as { method: string; cnt: number; sales: number }[];
+  for (const r of byMethod) {
+    if (r.method === "cash") {
+      tally.cashCount = r.cnt;
+      tally.cashSalesPaise = r.sales;
+    } else if (r.method === "card_counter") {
+      tally.cardCount = r.cnt;
+      tally.cardSalesPaise = r.sales;
+    } else {
+      tally.upiCount += r.cnt;
+      tally.upiSalesPaise += r.sales;
+    }
   }
   return tally;
 }

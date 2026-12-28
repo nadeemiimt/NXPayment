@@ -194,7 +194,9 @@ test("own branding and one payment at a time", async ({ page, request }) => {
 test("cash on the sale page, and alerts can be cleared", async ({ page }) => {
   const amount = uniqueRupees(68);
   await takePayment(page, amount, "Two teas");
-  await page.getByRole("button", { name: "Paid in cash" }).click();
+  await page.getByRole("button", { name: "Cash" }).click();
+  await page.getByRole("button", { name: "Exact" }).click();
+  await page.getByRole("button", { name: "Confirm cash" }).click();
   await expect(page).toHaveURL(/\/merchant\/receipts\//);
   await expect(page.getByText("Paid by cash")).toBeVisible();
 

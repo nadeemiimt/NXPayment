@@ -84,6 +84,10 @@ export interface PaymentDto {
   providerId?: string;
   /** How the customer paid. Cash and card are taken at the counter. */
   method?: "upi" | "cash" | "card_counter";
+  /** Cash the customer handed over. Set when a cash sale is confirmed. */
+  cashTenderedPaise?: number | null;
+  /** Change given back. Set when a cash sale is confirmed. */
+  changePaise?: number | null;
   /** 0 to 100, scored when the payment is created. */
   riskScore?: number;
   /** Code placed in the UPI note so a bank alert can name this payment. */
@@ -101,6 +105,12 @@ export interface TallyReport {
   cancelledCount: number;
   paymentCount: number;
   totalSalesPaise: number;
+  cashSalesPaise: number;
+  upiSalesPaise: number;
+  cardSalesPaise: number;
+  cashCount: number;
+  upiCount: number;
+  cardCount: number;
 }
 
 export interface MerchantConfigDto {

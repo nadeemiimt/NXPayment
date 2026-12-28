@@ -116,6 +116,22 @@ export default function ReceiptPrintPage() {
           <span>TOTAL</span>
           <span>{formatInr(receipt.amountPaise)}</span>
         </div>
+        {receipt.cashTenderedPaise != null && (
+          <>
+            <div className="receipt-row">
+              <span>Bill</span>
+              <span>{formatInr(receipt.amountPaise)}</span>
+            </div>
+            <div className="receipt-row">
+              <span>Cash given</span>
+              <span>{formatInr(receipt.cashTenderedPaise)}</span>
+            </div>
+            <div className="receipt-row">
+              <span>Change returned</span>
+              <span>{formatInr(receipt.changePaise ?? 0)}</span>
+            </div>
+          </>
+        )}
         <p>{receipt.paidBy}</p>
         {receipt.utr && <p>UTR: {receipt.utr}</p>}
         <hr className="receipt-rule" />

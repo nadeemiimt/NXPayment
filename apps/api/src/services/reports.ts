@@ -31,6 +31,12 @@ export interface ReportTotals {
   igstPaise: number;
   taxablePaise: number;
   refundsPaise: number;
+  cashSalesPaise: number;
+  upiSalesPaise: number;
+  cardSalesPaise: number;
+  cashCount: number;
+  upiCount: number;
+  cardCount: number;
 }
 
 export interface ChartPoint {
@@ -99,6 +105,12 @@ export function getReportTotals(opts: {
     igstPaise: 0,
     taxablePaise: 0,
     refundsPaise: 0,
+    cashSalesPaise: 0,
+    upiSalesPaise: 0,
+    cardSalesPaise: 0,
+    cashCount: 0,
+    upiCount: 0,
+    cardCount: 0,
   };
 
   for (const r of rows) {
@@ -117,6 +129,28 @@ export function getReportTotals(opts: {
   }
   totals.avgTicketPaise =
     totals.successCount > 0 ? Math.round(totals.totalSalesPaise / totals.successCount) : 0;
+
+  const byMethod = getDb()
+    .prepare(
+      `SELECT COALESCE(method, 'upi') as method, COUNT(*) as cnt,
+              COALESCE(SUM(amount_paise), 0) as sales
+       FROM payments
+       WHERE status = 'SUCCESS' AND ${AT} >= ? AND ${AT} <= ?${shop.sql}
+       GROUP BY COALESCE(method, 'upi')`
+    )
+    .all(opts.from, opts.to, ...shop.params) as { method: string; cnt: number; sales: number }[];
+  for (const r of byMethod) {
+    if (r.method === "cash") {
+      totals.cashCount = r.cnt;
+      totals.cashSalesPaise = r.sales;
+    } else if (r.method === "card_counter") {
+      totals.cardCount = r.cnt;
+      totals.cardSalesPaise = r.sales;
+    } else {
+      totals.upiCount += r.cnt;
+      totals.upiSalesPaise += r.sales;
+    }
+  }
   return totals;
 }
 
@@ -242,7 +276,7 @@ export function exportCsv(opts: {
   const rows = getDb()
     .prepare(
       `SELECT id, created_at, confirmed_at, status, amount_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise,
-              gst_rate_percent, shop_id, merchant_order_id, note
+              gst_rate_percent, shop_id, merchant_order_id, note, method, cash_tendered_paise, change_paise
        FROM payments
        WHERE ${AT} >= ? AND ${AT} <= ?${shop.sql}
        ORDER BY ${AT} ASC`
@@ -263,6 +297,9 @@ export function exportCsv(opts: {
     "shop_id",
     "merchant_order_id",
     "note",
+    "method",
+    "cash_tendered_paise",
+    "change_paise",
   ];
   const lines = [header.join(",")];
   for (const r of rows) {

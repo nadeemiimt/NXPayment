@@ -40,7 +40,7 @@ function hasColumn(database: Db, table: string, column: string): boolean {
   return cols.some((c) => c.name === column);
 }
 
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 function hasTable(database: Db, name: string): boolean {
   return !!database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);

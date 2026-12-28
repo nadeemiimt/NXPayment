@@ -33,6 +33,10 @@ export default function TallyPage() {
           <Metric label="Rejected" value={String(tally.failedCount)} />
           <Metric label="Timed out" value={String(tally.expiredCount)} />
           <Metric label="Total sales" value={formatInr(tally.totalSalesPaise)} accent />
+          <Metric label="Cash sales" value={formatInr(tally.cashSalesPaise ?? 0)} />
+          <Metric label="UPI sales" value={formatInr(tally.upiSalesPaise ?? 0)} />
+          <Metric label="Cash count" value={String(tally.cashCount ?? 0)} />
+          <Metric label="UPI count" value={String(tally.upiCount ?? 0)} />
         </div>
       )}
     </div>

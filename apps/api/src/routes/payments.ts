@@ -15,6 +15,7 @@ import {
   cancelPayment,
   createPayment,
   getPayment,
+  CashTenderError,
   settleInPerson,
   listPayments,
   listPendingConfirms,
@@ -44,6 +45,9 @@ function actionFailed(reply: FastifyReply, error: string, err: unknown) {
   const message = err instanceof Error ? err.message : String(err);
   if (err instanceof PaymentStateError) {
     return reply.code(409).send({ error, message, status: err.status });
+  }
+  if (err instanceof CashTenderError) {
+    return reply.code(400).send({ error: err.code, message: err.message });
   }
   if (err instanceof CreditError) return reply.code(409).send({ error, message });
   return reply.code(message === "Payment not found" ? 404 : 400).send({ error, message });
@@ -179,10 +183,15 @@ export async function paymentRoutes(app: FastifyInstance) {
 
   app.post("/api/payments/:id/pay-in-person", async (req, reply) => {
     const { id } = req.params as { id: string };
-    const body = z.object({ method: z.enum(["cash", "card_counter"]) }).safeParse(req.body);
+    const body = z
+      .object({
+        method: z.enum(["cash", "card_counter", "upi"]),
+        tenderedPaise: z.number().int().nonnegative().optional(),
+      })
+      .safeParse(req.body);
     if (!body.success) return reply.code(400).send({ error: "invalid_body", details: body.error.flatten() });
     try {
-      return { payment: await settleInPerson(id, body.data.method) };
+      return { payment: await settleInPerson(id, body.data.method, body.data.tenderedPaise) };
     } catch (err) {
       return actionFailed(reply, "confirm_failed", err);
     }
