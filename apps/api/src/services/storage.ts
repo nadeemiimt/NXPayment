@@ -203,8 +203,12 @@ async function backup(): Promise<BackupResult> {
       .run(new Date().toISOString());
     return { ok: true, copiedTo: dest, error: null, bytes: sizeOf(dest) };
   } catch (err) {
-    fs.rmSync(tmp, { force: true });
-    removeSidecars(tmp);
+    try {
+      fs.rmSync(tmp, { force: true });
+      removeSidecars(tmp);
+    } catch {
+      // The disk may be gone; the original error is the one worth reporting.
+    }
     const message = err instanceof Error ? err.message : String(err);
     getDb().prepare("UPDATE storage_settings SET last_backup_error = ? WHERE id = 1").run(message);
     return { ok: false, copiedTo: null, error: message, bytes: null };
