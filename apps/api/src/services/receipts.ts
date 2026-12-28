@@ -127,6 +127,7 @@ interface PaymentReceiptRow {
   sgst_paise: number | null;
   igst_paise: number | null;
   gst_rate_percent: number | null;
+  method: "upi" | "cash" | "card_counter";
 }
 
 export function buildReceipt(paymentId: string): ReceiptDto | null {
@@ -169,7 +170,7 @@ export function buildReceipt(paymentId: string): ReceiptDto | null {
   } else if (row.note) {
     lines.push({ label: row.note, amountPaise: row.amount_paise });
   } else {
-    lines.push({ label: "Sale / UPI payment", amountPaise: row.amount_paise });
+    lines.push({ label: row.method === "upi" ? "Sale / UPI payment" : "Sale", amountPaise: row.amount_paise });
   }
 
   const hasGst =
@@ -225,7 +226,14 @@ export function buildReceipt(paymentId: string): ReceiptDto | null {
 
   textLines.push(separator(width));
   textLines.push(moneyLine("TOTAL", row.amount_paise, width));
-  textLines.push(`UPI: ${row.receiving_vpa}`.slice(0, width));
+  textLines.push(
+    (row.method === "cash"
+      ? "Paid by cash"
+      : row.method === "card_counter"
+        ? "Paid by card"
+        : `UPI: ${row.receiving_vpa}`
+    ).slice(0, width)
+  );
   // UTR not captured in Slice 1 payment model — leave null; show placeholder only if present
   textLines.push(separator(width));
   const thanks = settings.thankYouText || "Thank you! Visit again.";

@@ -19,6 +19,8 @@ export const config = {
   host: process.env.API_HOST ?? "0.0.0.0",
   dbPath: process.env.DB_PATH ?? path.join(process.cwd(), "../../data/nxpayment.sqlite"),
   adminToken: env("ADMIN_TOKEN", "dev-admin-token"),
+  /** Encrypts saved keys. Empty = a random key file is created next to the database. */
+  secretsKey: process.env.SECRETS_KEY?.trim() ?? "",
   webhookSecret: env("WEBHOOK_SECRET", "dev-webhook-secret"),
   webhookUrl: process.env.WEBHOOK_URL ?? "",
   primaryVpa: env("PRIMARY_VPA", "merchant@upi"),
@@ -35,4 +37,14 @@ export const config = {
   insightsLlmKey: process.env.INSIGHTS_LLM_KEY ?? "",
   insightsLlmUrl: process.env.INSIGHTS_LLM_URL ?? "",
   storageBackupIntervalMs: Number(process.env.STORAGE_BACKUP_INTERVAL_MS ?? 5 * 60 * 1000),
+  webUrl: (process.env.WEB_URL ?? "http://127.0.0.1:4321").replace(/\/+$/, ""),
+  gmailRedirectUri:
+    process.env.GMAIL_REDIRECT_URI ||
+    `http://127.0.0.1:${process.env.API_PORT ?? 3847}/api/oauth/google/callback`,
+  gmailPollMs: Number(process.env.GMAIL_POLL_MS ?? 20_000),
+  /** Provider base URLs. Only tests change these. */
+  googleAuthUrl: process.env.GOOGLE_AUTH_URL ?? "https://accounts.google.com/o/oauth2/v2/auth",
+  googleTokenUrl: process.env.GOOGLE_TOKEN_URL ?? "https://oauth2.googleapis.com/token",
+  gmailApiUrl: process.env.GMAIL_API_URL ?? "https://gmail.googleapis.com/gmail/v1",
+  metaGraphUrl: process.env.META_GRAPH_URL ?? "https://graph.facebook.com/v21.0",
 };

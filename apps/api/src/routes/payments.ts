@@ -1,10 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import {
-  getPendingWithAssists,
-  markCreditMatched,
-  recordObservedCredit,
-} from "../services/confirm-assist.js";
+import { isPhoneCheckRequired } from "../services/auto-confirm-settings.js";
+import { confirmPayment, getPendingWithAssists, recordCredit } from "../services/credits.js";
 import {
   SameAmountInProgressError,
   cancelPayment,
@@ -13,12 +10,12 @@ import {
   getTally,
   listPayments,
   listPendingConfirms,
-  merchantConfirm,
   merchantReject,
   reconciliationStub,
 } from "../services/payments.js";
 import { getActiveShop } from "../services/shops.js";
 import { sideEffectBreaker } from "../services/webhooks.js";
+import { releasePhonePass, usePhonePass } from "../services/whatsapp.js";
 
 const createSchema = z.object({
   amountPaise: z.number().int().positive(),
@@ -27,6 +24,7 @@ const createSchema = z.object({
   idempotencyKey: z.string().min(8).max(128).optional(),
   confirmDuplicate: z.boolean().optional(),
   shopId: z.string().min(1).optional(),
+  phonePass: z.string().max(128).optional(),
 });
 
 export async function paymentRoutes(app: FastifyInstance) {
@@ -35,18 +33,26 @@ export async function paymentRoutes(app: FastifyInstance) {
     if (!parsed.success) {
       return reply.code(400).send({ error: "invalid_body", details: parsed.error.flatten() });
     }
+    const { phonePass, ...input } = parsed.data;
+    const needsPass = isPhoneCheckRequired();
+    if (needsPass && !(phonePass && usePhonePass(phonePass))) {
+      return reply.code(403).send({
+        error: "phone_check_required",
+        message: "Verify your WhatsApp number to continue.",
+      });
+    }
     try {
       const payment = await createPayment({
-        ...parsed.data,
-        shopId: parsed.data.shopId ?? getActiveShop()?.id ?? null,
+        ...input,
+        shopId: input.shopId ?? getActiveShop()?.id ?? null,
       });
       return reply.code(201).send({ payment });
     } catch (err) {
+      if (needsPass) releasePhonePass(phonePass!);
       if (err instanceof SameAmountInProgressError) {
         return reply.code(409).send({
-          error: "same_amount_in_progress",
-          message:
-            "A payment with this amount is already in progress. Confirm to start another.",
+          error: err.code,
+          message: err.message,
           existing: err.existing,
           requireConfirmDuplicate: true,
         });
@@ -77,16 +83,15 @@ export async function paymentRoutes(app: FastifyInstance) {
     const parsed = z
       .object({
         amountPaise: z.number().int().positive(),
-        observedAt: z.string().optional(),
+        observedAt: z.string().datetime({ offset: true }).optional(),
         utr: z.string().max(64).nullable().optional(),
-        source: z.string().max(64).nullable().optional(),
         note: z.string().max(256).nullable().optional(),
       })
       .safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: "invalid_body", details: parsed.error.flatten() });
     }
-    const credit = recordObservedCredit(parsed.data);
+    const { credit } = await recordCredit({ ...parsed.data, source: "manual", trusted: false });
     return reply.code(201).send({ credit, assist: getPendingWithAssists() });
   });
 
@@ -101,10 +106,7 @@ export async function paymentRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     const body = (req.body ?? {}) as { creditId?: string };
     try {
-      const payment = await merchantConfirm(id);
-      if (body.creditId) {
-        markCreditMatched(body.creditId, id);
-      }
+      const payment = await confirmPayment(id, body.creditId);
       return { payment, circuit: sideEffectBreaker.getStatus() };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

@@ -1,6 +1,7 @@
 import { nanoid } from "nanoid";
 import {
   IN_PROGRESS_STATUSES,
+  formatInr,
   type PaymentDto,
   type PaymentStatus,
   type TallyReport,
@@ -9,9 +10,12 @@ import { config } from "../config.js";
 import { getDb } from "../db/schema.js";
 import { computeGst } from "../lib/money-gst.js";
 import { ProviderNotConfiguredError } from "../rails/registry.js";
+import { pushAlert } from "./alerts.js";
+import { getAutoConfirmSettings } from "./auto-confirm-settings.js";
 import { getGstSettings } from "./gst-settings.js";
 import { resolveReceivingVpa } from "./merchant.js";
 import { pickCheckoutProvider } from "./providers.js";
+import { scoreNewPayment } from "./risk.js";
 import { dispatchTerminalWebhook } from "./webhooks.js";
 
 interface PaymentRow {
@@ -40,6 +44,8 @@ interface PaymentRow {
   gst_split_mode?: string | null;
   gst_price_mode?: string | null;
   provider_id?: string | null;
+  method?: PaymentDto["method"];
+  risk_score?: number;
 }
 
 function toDto(row: PaymentRow): PaymentDto {
@@ -59,6 +65,8 @@ function toDto(row: PaymentRow): PaymentDto {
     expiresAt: row.expires_at,
     confirmedAt: row.confirmed_at,
     providerId: row.provider_id ?? "upi_direct",
+    method: row.method ?? "upi",
+    riskScore: row.risk_score ?? 0,
   };
 }
 
@@ -71,9 +79,22 @@ function audit(paymentId: string | null, action: string, detail?: string) {
 }
 
 export class SameAmountInProgressError extends Error {
-  constructor(public readonly existing: PaymentDto[]) {
-    super("A payment with the same amount is already in progress");
+  readonly code: string = "same_amount_in_progress";
+  constructor(
+    public readonly existing: PaymentDto[],
+    message = "A payment with this amount is already in progress. Confirm to start another."
+  ) {
+    super(message);
     this.name = "SameAmountInProgressError";
+  }
+}
+
+/** "One payment at a time" is on and another customer is still paying. */
+export class PaymentInProgressError extends SameAmountInProgressError {
+  override readonly code = "payment_in_progress";
+  constructor(existing: PaymentDto[]) {
+    super(existing, "Another payment is still open. Finish it first, or start this one anyway.");
+    this.name = "PaymentInProgressError";
   }
 }
 
@@ -112,6 +133,10 @@ export async function createPayment(input: {
   const conflicts = findInProgressSameAmount(input.amountPaise);
   if (conflicts.length > 0 && !input.confirmDuplicate) {
     throw new SameAmountInProgressError(conflicts);
+  }
+  if (!input.confirmDuplicate && getAutoConfirmSettings().onePaymentAtATime) {
+    const open = listPendingConfirms();
+    if (open.length > 0) throw new PaymentInProgressError(open);
   }
 
   const receiving = resolveReceivingVpa(input.shopId);
@@ -171,6 +196,7 @@ export async function createPayment(input: {
     "created",
     `amount=${input.amountPaise};shop=${receiving.shopId ?? ""};provider=${chosen.id}`
   );
+  scoreNewPayment(id, input.amountPaise);
   return getPayment(id)!;
 }
 
@@ -318,6 +344,13 @@ export function expireDuePayments(): number {
     audit(id, "status:EXPIRED", "TTL");
     const payment = getPayment(id);
     if (payment) {
+      pushAlert({
+        kind: "payment_expired",
+        severity: "info",
+        title: `${formatInr(payment.amountPaise)} payment timed out`,
+        body: "Nobody confirmed it in time. If the money did arrive, check your bank app.",
+        paymentId: id,
+      });
       void dispatchTerminalWebhook(
         payment as unknown as Record<string, unknown>,
         "payment.expired"

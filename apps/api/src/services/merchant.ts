@@ -1,5 +1,6 @@
 import { config } from "../config.js";
 import { getDb } from "../db/schema.js";
+import { getSecret } from "./secret-store.js";
 import { getActiveShop, getShop } from "./shops.js";
 
 export interface MerchantConfigRow {
@@ -27,7 +28,7 @@ export function getMerchantConfig() {
     accentColor: row.accent_color,
     logoUrl: row.logo_url,
     webhookUrl: row.webhook_url,
-    webhookSecret: row.webhook_secret,
+    webhookSecret: getSecret("WEBHOOK_SECRET") || row.webhook_secret || config.webhookSecret,
     paymentTtlMs: config.paymentTtlMs,
     updatedAt: row.updated_at,
   };

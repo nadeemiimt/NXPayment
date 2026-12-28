@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
 import { config } from "../config.js";
+import { migrateRestoredFeatures } from "./migrate-restored.js";
 
 export type Db = Database.Database;
 
@@ -448,6 +449,8 @@ function migrate(database: Db) {
       )
       .run(id, config.displayName || "Main shop", now, now);
   }
+
+  migrateRestoredFeatures(database);
 
   database
     .prepare(

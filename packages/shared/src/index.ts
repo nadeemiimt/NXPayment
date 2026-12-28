@@ -77,6 +77,10 @@ export interface PaymentDto {
   confirmedAt: string | null;
   /** Payment provider / rail id (default upi_direct). */
   providerId?: string;
+  /** How the customer paid. Cash and card are taken at the counter. */
+  method?: "upi" | "cash" | "card_counter";
+  /** 0 to 100, scored when the payment is created. */
+  riskScore?: number;
 }
 
 export interface TallyReport {

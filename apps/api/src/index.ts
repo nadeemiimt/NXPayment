@@ -4,6 +4,7 @@ import sensible from "@fastify/sensible";
 import { config } from "./config.js";
 import { getDb } from "./db/schema.js";
 import { agentRoutes } from "./routes/agent.js";
+import { autoConfirmRoutes } from "./routes/auto-confirm.js";
 import { displayRoutes } from "./routes/display.js";
 import { loyaltyRoutes } from "./routes/loyalty.js";
 import { merchantRoutes } from "./routes/merchant.js";
@@ -12,6 +13,8 @@ import { receiptRoutes } from "./routes/receipts.js";
 import { reportRoutes } from "./routes/reports.js";
 import { shopRoutes } from "./routes/shops.js";
 import { storageRoutes } from "./routes/storage.js";
+import { verifiedCallerRoutes } from "./routes/verified-callers.js";
+import { checkGmail } from "./services/gmail.js";
 import { expireDuePayments } from "./services/payments.js";
 import { runSecondaryBackup, shouldRunPeriodicBackup } from "./services/storage.js";
 
@@ -39,6 +42,8 @@ await app.register(displayRoutes);
 await app.register(reportRoutes);
 await app.register(receiptRoutes);
 await app.register(loyaltyRoutes);
+await app.register(autoConfirmRoutes);
+await app.register(verifiedCallerRoutes);
 
 const expireTimer = setInterval(() => {
   try {
@@ -61,6 +66,9 @@ const backupTimer = setInterval(() => {
   }
 }, config.storageBackupIntervalMs);
 backupTimer.unref();
+
+const gmailTimer = setInterval(() => void checkGmail(), config.gmailPollMs);
+gmailTimer.unref();
 
 await app.listen({ port: config.port, host: config.host });
 app.log.info(`NXPayment API listening on http://${config.host}:${config.port}`);
