@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/inventory.dart';
 import '../services/api.dart';
 import '../services/photo_source.dart';
+import '../theme.dart';
 import 'inventory_form_screen.dart';
 
 class InventoryScreen extends StatefulWidget {
@@ -145,7 +146,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
       floatingActionButton: _owner
           ? FloatingActionButton.extended(
               onPressed: () => _openForm(),
-              backgroundColor: const Color(0xFF0B6E4F),
+              backgroundColor: nxAccent,
               foregroundColor: Colors.white,
               icon: const Icon(Icons.add),
               label: const Text('Add item'),
@@ -193,7 +194,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
           Text('$_total items · page $_page/$_totalPages'),
           if (_error != null) ...[
             const SizedBox(height: 8),
-            Text(_error!, style: const TextStyle(color: Color(0xFF9B2C2C))),
+            Text(_error!, style: const TextStyle(color: nxDanger)),
           ],
           if (_items.isEmpty && _error == null)
             Padding(
@@ -282,7 +283,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
               text,
               key: const Key('saved-bill-check'),
               style: TextStyle(
-                color: item.billCheck == 'mismatch' ? const Color(0xFF9B2C2C) : const Color(0xFF0B6E4F),
+                color: item.billCheck == 'mismatch' ? nxDanger : nxAccent,
               ),
             ),
           ],

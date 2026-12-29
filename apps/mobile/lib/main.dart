@@ -4,10 +4,7 @@ import 'screens/home_screen.dart';
 import 'screens/setup_screen.dart';
 import 'services/api.dart';
 import 'services/bank_alerts.dart';
-
-const _ink = Color(0xFF14201B);
-const _paper = Color(0xFFF3EFE6);
-const _accent = Color(0xFF0B6E4F);
+import 'theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -22,20 +19,7 @@ class NxPaymentApp extends StatelessWidget {
     return MaterialApp(
       title: 'NXPayment Merchant',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: _accent,
-          brightness: Brightness.light,
-          surface: _paper,
-        ),
-        scaffoldBackgroundColor: _paper,
-        appBarTheme: const AppBarTheme(
-          backgroundColor: _paper,
-          foregroundColor: _ink,
-          elevation: 0,
-        ),
-      ),
+      theme: nxTheme(),
       home: const Bootstrap(),
     );
   }

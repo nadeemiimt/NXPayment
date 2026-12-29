@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../models/inventory.dart';
 import '../services/api.dart';
 import '../services/photo_source.dart';
+import '../theme.dart';
 import '../widgets/photo_attach.dart';
 
 class InventoryFormScreen extends StatefulWidget {
@@ -313,7 +314,7 @@ class _InventoryFormScreenState extends State<InventoryFormScreen> {
           decoration: const InputDecoration(labelText: 'Expiry date', border: OutlineInputBorder(), hintText: 'YYYY-MM-DD'),
         ),
       ],
-      if (_photoError != null) Text(_photoError!, style: const TextStyle(color: Color(0xFF9B2C2C))),
+      if (_photoError != null) Text(_photoError!, style: const TextStyle(color: nxDanger)),
       PhotoAttach(
         label: 'Item image',
         uploadLabel: 'Upload photo',
@@ -353,13 +354,9 @@ class _InventoryFormScreenState extends State<InventoryFormScreen> {
         onChanged: (_) => setState(() {}),
       ),
       if (checkText != null) BillCheckBanner(text: checkText, mismatch: check == 'mismatch'),
-      if (_error != null) Text(_error!, style: const TextStyle(color: Color(0xFF9B2C2C))),
+      if (_error != null) Text(_error!, style: const TextStyle(color: nxDanger)),
       FilledButton(
         onPressed: _busy ? null : _save,
-        style: FilledButton.styleFrom(
-          backgroundColor: const Color(0xFF0B6E4F),
-          minimumSize: const Size.fromHeight(52),
-        ),
         child: Text(_busy ? 'Saving…' : (widget.item == null ? 'Save item' : 'Save changes')),
       ),
     ];

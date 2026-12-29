@@ -371,6 +371,15 @@ export interface DisplayState {
   updatedAt: string;
 }
 
+export interface InsightsSettings {
+  enabled: boolean;
+  provider: "openai" | "gemini" | "groq";
+  model: string;
+  keySet: boolean;
+  keyLast4: string | null;
+  ready: boolean;
+}
+
 export interface Insights {
   from: string;
   to: string;
@@ -382,6 +391,13 @@ export interface Insights {
     title: string;
     reason: string;
   }>;
+  settings: InsightsSettings;
+  ai: {
+    state: "off" | "live" | "error";
+    message: string;
+    generatedAt: string | null;
+    items: Array<{ id: string; kind: "focus" | "watch"; title: string; detail: string }>;
+  };
 }
 
 export type ApiError = Error & { status: number; code: string; body: Record<string, unknown> };
@@ -420,12 +436,13 @@ let clockOffset = 0;
 /** The shop computer's time. A phone with a wrong clock would otherwise show a wrong countdown. */
 export const serverNow = () => Date.now() + clockOffset;
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit & { timeoutMs?: number }): Promise<T> {
+  const { timeoutMs, ...rest } = init ?? {};
   const res = await fetch(path, {
-    ...init,
-    headers: init?.body ? { "Content-Type": "application/json" } : undefined,
+    ...rest,
+    headers: rest.body ? { "Content-Type": "application/json" } : undefined,
     cache: "no-store",
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(timeoutMs ?? 20_000),
   }).catch(() => {
     throw new Error("Could not reach NXPayment. Check that it is running.");
   });
@@ -813,10 +830,23 @@ export const api = {
     return `/api/merchant/reports/csv?${params}`;
   },
 
-  insights: (shopId?: string | null) =>
-    request<{ insights: Insights }>(
-      `/api/merchant/insights${shopId ? `?shopId=${encodeURIComponent(shopId)}` : ""}`
-    ),
+  insights: (shopId?: string | null, refresh = false) => {
+    const params = new URLSearchParams();
+    if (shopId) params.set("shopId", shopId);
+    if (refresh) params.set("refresh", "1");
+    const q = params.toString();
+    return request<{ insights: Insights }>(`/api/merchant/insights${q ? `?${q}` : ""}`, { timeoutMs: 25_000 });
+  },
+  updateInsightsSettings: (body: {
+    enabled?: boolean;
+    provider?: InsightsSettings["provider"];
+    model?: string | null;
+    apiKey?: string | null;
+  }) =>
+    request<{ settings: InsightsSettings }>("/api/merchant/insights/settings", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
 
   listDisplaySessions: () =>
     request<{ sessions: DisplaySession[] }>("/api/merchant/display-sessions"),

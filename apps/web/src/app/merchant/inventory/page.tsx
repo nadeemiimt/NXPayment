@@ -221,7 +221,7 @@ export default function InventoryPage() {
       )}
 
       {owner && formOpen && <form
-        className="mt-6 grid max-w-3xl gap-3 rounded-2xl border border-[var(--nx-line)] bg-white/60 p-5 sm:grid-cols-2"
+        className="nx-card mt-6 grid max-w-3xl gap-3 p-5 sm:grid-cols-2"
         onSubmit={async (e) => {
           e.preventDefault();
           setError(null);
@@ -460,7 +460,7 @@ export default function InventoryPage() {
       </form>}
 
       {owner && checking && (
-        <section className="mt-6 max-w-3xl rounded-2xl border border-[var(--nx-line)] bg-white/60 p-5">
+        <section className="nx-card mt-6 max-w-3xl p-5">
           <h2 className="font-display text-xl">Check purchase bill for {checking.name}</h2>
           <p className="mt-2 text-sm text-[var(--nx-muted)]">
             Initial purchase {checking.bulkCostPaise != null ? formatInr(checking.bulkCostPaise) : "—"}.

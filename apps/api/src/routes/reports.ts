@@ -2,6 +2,8 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { getGstSettings, updateGstSettings } from "../services/gst-settings.js";
 import { buildInsights } from "../services/insights.js";
+import { clearInsightsCache } from "../services/insights-llm.js";
+import { getInsightsSettings, updateInsightsSettings } from "../services/insights-settings.js";
 import {
   chartByDayOfWeek,
   chartByHour,
@@ -112,7 +114,35 @@ export async function reportRoutes(app: FastifyInstance) {
   });
 
   app.get("/api/merchant/insights", async (req) => {
-    const q = req.query as { from?: string; to?: string; shopId?: string };
-    return { insights: buildInsights({ from: q.from, to: q.to, shopId: shopFromQuery(q) }) };
+    const q = req.query as { from?: string; to?: string; shopId?: string; refresh?: string };
+    return {
+      insights: await buildInsights({
+        from: q.from,
+        to: q.to,
+        shopId: shopFromQuery(q),
+        refresh: q.refresh === "1",
+      }),
+    };
+  });
+
+  app.get("/api/merchant/insights/settings", async () => {
+    return { settings: getInsightsSettings() };
+  });
+
+  app.put("/api/merchant/insights/settings", async (req, reply) => {
+    const parsed = insightsSettingsSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "invalid_body", details: parsed.error.flatten() });
+    }
+    const settings = updateInsightsSettings(parsed.data);
+    clearInsightsCache();
+    return { settings };
   });
 }
+
+const insightsSettingsSchema = z.object({
+  enabled: z.boolean().optional(),
+  provider: z.enum(["openai", "gemini", "groq"]).optional(),
+  model: z.string().max(80).nullable().optional(),
+  apiKey: z.string().max(400).nullable().optional(),
+});

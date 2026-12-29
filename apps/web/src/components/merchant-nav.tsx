@@ -41,10 +41,10 @@ const isActive = (href: string, pathname: string) =>
 
 const entryClass = (active: boolean) =>
   cn(
-    "nx-tap inline-flex items-center justify-center rounded-md px-3 text-sm whitespace-nowrap",
+    "nx-tap inline-flex items-center justify-center rounded-full px-3.5 text-sm whitespace-nowrap",
     active
-      ? "bg-[var(--nx-ink)] text-[var(--nx-paper)]"
-      : "text-[var(--nx-muted)] hover:bg-[var(--nx-mist)] hover:text-[var(--nx-ink)]"
+      ? "bg-[var(--nx-ink)] text-white"
+      : "text-[var(--nx-muted)] hover:bg-white hover:text-[var(--nx-ink)]"
   );
 
 function Entry({ link, pathname, className }: { link: NavLink; pathname: string; className?: string }) {

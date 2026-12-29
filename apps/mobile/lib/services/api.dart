@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
+import '../models/insights.dart';
 import '../models/inventory.dart';
 import '../models/payment.dart';
 
@@ -66,6 +67,16 @@ class NxApi {
   Future<Tally> tally() async {
     final body = await _get('/api/reports/tally');
     return Tally.fromJson(body['tally'] as Map<String, dynamic>);
+  }
+
+  Future<ShopInsights> insights({bool refresh = false}) async {
+    final body = await _get('/api/merchant/insights${refresh ? '?refresh=1' : ''}', timeout: const Duration(seconds: 25));
+    return ShopInsights.fromJson(body['insights'] as Map<String, dynamic>);
+  }
+
+  Future<InsightsSettings> updateInsightsSettings(Map<String, dynamic> data) async {
+    final body = await _putJson('/api/merchant/insights/settings', data);
+    return InsightsSettings.fromJson(body['settings'] as Map<String, dynamic>);
   }
 
   Future<void> logout() => _post('/api/auth/logout', {});
@@ -166,8 +177,10 @@ class NxApi {
 
   Map<String, String> get _auth => {'Authorization': 'Bearer ${session.token}'};
 
-  Future<Map<String, dynamic>> _get(String path) =>
-      _send(_client.get(Uri.parse('${session.baseUrl}$path'), headers: _auth));
+  Future<Map<String, dynamic>> _get(String path, {Duration? timeout}) => _send(
+        _client.get(Uri.parse('${session.baseUrl}$path'), headers: _auth),
+        timeout: timeout,
+      );
 
   Future<Map<String, dynamic>> _post(String path, Map<String, dynamic> data) => _send(
         _client.post(
@@ -188,10 +201,11 @@ class NxApi {
   static Future<Map<String, dynamic>> _send(
     Future<http.Response> request, {
     bool loggingIn = false,
+    Duration? timeout,
   }) async {
     final http.Response res;
     try {
-      res = await request.timeout(_timeout);
+      res = await request.timeout(timeout ?? _timeout);
     } on Exception {
       throw ApiFailure('Could not reach the shop computer. Check the address and the Wi-Fi.');
     }

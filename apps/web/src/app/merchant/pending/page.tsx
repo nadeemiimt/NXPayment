@@ -121,7 +121,7 @@ export default function PendingPage() {
         {rows.map(({ payment: p, assist }) => (
           <article
             key={p.id}
-            className="rounded-2xl border border-[var(--nx-line)] bg-white/70 p-5 sm:p-6"
+            className="nx-card p-5 sm:p-6"
           >
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
               <div>

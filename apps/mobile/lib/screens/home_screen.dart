@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import '../models/payment.dart';
 import '../services/api.dart';
 import '../services/bank_alerts.dart';
+import '../theme.dart';
+import 'insights_screen.dart';
 import 'inventory_screen.dart';
 import 'pending_screen.dart';
 import 'tally_screen.dart';
@@ -67,7 +69,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('NXPayment Merchant'),
+        title: const Text('NXPayment'),
         actions: [
           IconButton(onPressed: _refresh, icon: const Icon(Icons.refresh)),
           IconButton(onPressed: _logOut, tooltip: 'Log out', icon: const Icon(Icons.logout)),
@@ -78,32 +80,38 @@ class _HomeScreenState extends State<HomeScreen> {
         child: ListView(
           padding: const EdgeInsets.all(20),
           children: [
-            Text(
-              'Pending confirms',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              '$_pending',
-              style: Theme.of(context).textTheme.displayMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: const Color(0xFF0B6E4F),
-                  ),
-            ),
-            if (_tally != null) ...[
-              const SizedBox(height: 24),
-              Text('Tally', style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: 8),
-              Text(
-                'Paid ${_tally!.successCount} · Rejected ${_tally!.failedCount} · '
-                'Sales ₹${(_tally!.totalSalesPaise / 100).toStringAsFixed(2)}',
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Pending confirms', style: Theme.of(context).textTheme.titleMedium),
+                    const SizedBox(height: 8),
+                    Text(
+                      '$_pending',
+                      style: Theme.of(context).textTheme.displayMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: nxAccent,
+                          ),
+                    ),
+                    if (_tally != null) ...[
+                      const SizedBox(height: 16),
+                      Text(
+                        'Paid ${_tally!.successCount} · Rejected ${_tally!.failedCount} · '
+                        'Sales ₹${(_tally!.totalSalesPaise / 100).toStringAsFixed(2)}',
+                        style: const TextStyle(color: nxMuted),
+                      ),
+                    ],
+                  ],
+                ),
               ),
-            ],
+            ),
             if (_error != null) ...[
               const SizedBox(height: 16),
-              Text(_error!, style: const TextStyle(color: Color(0xFF9B2C2C))),
+              Text(_error!, style: const TextStyle(color: nxDanger)),
             ],
-            const SizedBox(height: 32),
+            const SizedBox(height: 20),
             FilledButton(
               onPressed: () async {
                 await Navigator.of(context).push(
@@ -113,10 +121,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 );
                 _refresh();
               },
-              style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFF0B6E4F),
-                minimumSize: const Size.fromHeight(52),
-              ),
               child: const Text('Review pending'),
             ),
             const SizedBox(height: 12),
@@ -128,24 +132,28 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 );
               },
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size.fromHeight(52),
-              ),
               child: const Text('Inventory'),
             ),
-            const SizedBox(height: 12),
-            if (widget.api.session.isOwner)
+            if (widget.api.session.isOwner) ...[
+              const SizedBox(height: 12),
               OutlinedButton(
-              onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => TallyScreen(api: widget.api, onLoggedOut: widget.onLoggedOut)),
-                );
-              },
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size.fromHeight(52),
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => TallyScreen(api: widget.api, onLoggedOut: widget.onLoggedOut)),
+                  );
+                },
+                child: const Text('Open tally'),
               ),
-              child: const Text('Open tally'),
-            ),
+              const SizedBox(height: 12),
+              OutlinedButton(
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => InsightsScreen(api: widget.api, onLoggedOut: widget.onLoggedOut)),
+                  );
+                },
+                child: const Text('Insights'),
+              ),
+            ],
             if (BankAlerts.isSupported) ...[
               const SizedBox(height: 12),
               SwitchListTile(
