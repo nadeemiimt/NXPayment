@@ -107,6 +107,7 @@ export interface SaleInput {
   idempotencyKey?: string;
   merchantOrderId?: string;
   agentKeyId?: string;
+  method?: "upi" | "cash";
 }
 
 /** What the customer pays for these lines: GST added when shelf prices leave it out. */
@@ -114,6 +115,33 @@ export function totalForLines(lines: Array<{ amountPaise: number }>): number {
   const sum = lines.reduce((s, l) => s + l.amountPaise, 0);
   const gst = getGstSettings();
   return gst.priceMode === "exclusive" ? addTax(sum, gst.ratePercent, gst.splitMode) : sum;
+}
+
+/** Price a basket without holding stock, so the counter can show the bill before payment. */
+export function quoteSale(lines: Array<{ itemId: string; qty: number }>) {
+  if (lines.length === 0) throw new Error("Nothing to sell");
+  const planned = lines.map((l) => planLine(l.itemId, l.qty));
+  const shopId = planned[0]!.item.shopId;
+  if (planned.some((l) => l.item.shopId !== shopId)) {
+    throw new Error("All items must come from the same shop");
+  }
+  const subtotalPaise = planned.reduce((s, l) => s + l.amountPaise, 0);
+  const totalPaise = totalForLines(planned);
+  return {
+    shopId,
+    lines: planned.map((l) => ({
+      itemId: l.item.id,
+      name: l.item.name,
+      qty: l.qty,
+      saleMode: l.item.saleMode,
+      weightUnit: l.item.saleMode === "weight" ? l.item.weightUnit : null,
+      unitPricePaise: l.ratePaise,
+      linePaise: l.amountPaise,
+    })),
+    subtotalPaise,
+    gstAddedPaise: totalPaise - subtotalPaise,
+    totalPaise,
+  };
 }
 
 /** Create the payment for a basket, holding its stock and any redeemed points with it. */
@@ -149,6 +177,7 @@ export async function createSale(input: SaleInput) {
       customerId: input.customerId,
       pointsRedeemed: redeem.pointsRedeemed,
       discountPaise: redeem.discountPaise,
+      method: input.method === "cash" ? "cash" : "upi",
     },
     (paymentId) => {
       const now = new Date().toISOString();
