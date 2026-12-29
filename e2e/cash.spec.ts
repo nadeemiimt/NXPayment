@@ -2,6 +2,35 @@ import { expect, test } from "@playwright/test";
 import { takePayment, uniqueRupees } from "./helpers";
 
 test.describe("Cash tender", () => {
+  test("Take a payment can take cash without a QR", async ({ page }) => {
+    const amount = uniqueRupees(67);
+    await page.goto("/merchant");
+    await expect(page.getByRole("heading", { name: "Take a payment" })).toBeVisible();
+    await page.getByRole("button", { name: "Cash" }).click();
+    await expect(page.getByRole("button", { name: "Show QR" })).toHaveCount(0);
+    await page.getByLabel("Amount (₹)").fill(amount);
+    await page.getByLabel("Note (optional)").fill("home cash");
+    await expect(page.getByLabel("Cash given")).toBeVisible();
+    await expect(page.getByTestId("upi-qr")).toHaveCount(0);
+    await page.getByRole("button", { name: "₹100" }).click();
+    await expect(page.getByText("Change to return")).toBeVisible();
+    await page.getByRole("button", { name: "Confirm cash" }).click();
+    await expect(page).toHaveURL(/\/merchant\/receipts\//);
+    await expect(page.getByText("Paid by cash")).toBeVisible();
+    await expect(page.getByText("Cash given")).toBeVisible();
+    await expect(page.getByText("Change returned")).toBeVisible();
+  });
+
+  test("UPI on Take a payment still shows the QR", async ({ page }) => {
+    const amount = uniqueRupees(42);
+    await page.goto("/merchant");
+    await expect(page.getByRole("button", { name: "UPI" })).toBeVisible();
+    await page.getByLabel("Amount (₹)").fill(amount);
+    await page.getByRole("button", { name: "Show QR" }).click();
+    await expect(page).toHaveURL(/\/merchant\/sale\//);
+    await expect(page.getByTestId("upi-qr")).toBeVisible();
+  });
+
   test("exact cash prints the bill, cash given and change", async ({ page }) => {
     const amount = uniqueRupees(41);
     await takePayment(page, amount, "exact cash");

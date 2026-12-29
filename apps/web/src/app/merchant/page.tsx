@@ -12,6 +12,7 @@ import {
 } from "@/lib/api";
 import { formatInr, newKey, parseRupees } from "@/lib/utils";
 import { useRole } from "@/components/auth-gate";
+import { CashTender, rupeesToPaise } from "@/components/cash-tender";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -128,11 +129,17 @@ function TakePayment() {
   const router = useRouter();
   const [rupees, setRupees] = useState("");
   const [note, setNote] = useState("");
+  const [cash, setCash] = useState(false);
+  const [tender, setTender] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function start(confirmDuplicate = false): Promise<void> {
-    const amountPaise = parseRupees(rupees);
+  const amountPaise = parseRupees(rupees);
+  const tenderedPaise = rupeesToPaise(tender);
+  const changePaise = amountPaise == null || tenderedPaise == null ? null : tenderedPaise - amountPaise;
+  const short = changePaise != null && changePaise < 0;
+
+  async function startUpi(confirmDuplicate = false): Promise<void> {
     if (amountPaise === null) return setError("Enter an amount like 120 or 120.50.");
     setBusy(true);
     setError(null);
@@ -151,7 +158,43 @@ function TakePayment() {
         const ok = window.confirm(
           `Another payment of ${formatInr(amountPaise)} is still open, so the two will look the same in your bank messages.\n\nStart this one too?`
         );
-        if (ok) return start(true);
+        if (ok) return startUpi(true);
+        return;
+      }
+      setError(e.message);
+    }
+  }
+
+  async function confirmCash(confirmDuplicate = false): Promise<void> {
+    if (amountPaise === null) return setError("Enter an amount like 120 or 120.50.");
+    if (tenderedPaise == null) return setError("Enter the cash the customer gave.");
+    if (tenderedPaise < amountPaise) return setError("The customer gave less than the bill.");
+    setBusy(true);
+    setError(null);
+    try {
+      const { payment } = await api.createPayment({
+        amountPaise,
+        note: note.trim() || undefined,
+        confirmDuplicate,
+        method: "cash",
+        idempotencyKey: newKey("cash"),
+      });
+      try {
+        const paid = await api.payInPerson(payment.id, "cash", tenderedPaise);
+        router.push(`/merchant/receipts/${paid.payment.id}`);
+      } catch (settleErr) {
+        setBusy(false);
+        setError((settleErr as Error).message);
+        router.push(`/merchant/sale/${payment.id}`);
+      }
+    } catch (err) {
+      const e = err as ApiError;
+      setBusy(false);
+      if (e.code === "same_amount_in_progress" && !confirmDuplicate) {
+        const ok = window.confirm(
+          `Another payment of ${formatInr(amountPaise)} is still open.\n\nRecord this cash sale too?`
+        );
+        if (ok) return confirmCash(true);
         return;
       }
       setError(e.message);
@@ -163,10 +206,36 @@ function TakePayment() {
       className="mt-8 max-w-xl rounded-2xl border border-[var(--nx-line)] bg-white/70 p-5"
       onSubmit={(e) => {
         e.preventDefault();
-        void start();
+        if (cash) void confirmCash();
+        else void startUpi();
       }}
     >
       <h2 className="font-display text-2xl">Take a payment</h2>
+      <div className="mt-4 grid grid-cols-2 gap-2">
+        <Button
+          type="button"
+          variant={cash ? "outline" : "secondary"}
+          disabled={busy}
+          onClick={() => {
+            setCash(false);
+            setTender("");
+            setError(null);
+          }}
+        >
+          UPI
+        </Button>
+        <Button
+          type="button"
+          variant={cash ? "secondary" : "outline"}
+          disabled={busy}
+          onClick={() => {
+            setCash(true);
+            setError(null);
+          }}
+        >
+          Cash
+        </Button>
+      </div>
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
         <label className="block text-sm font-medium">
           Amount (₹)
@@ -190,9 +259,25 @@ function TakePayment() {
         </label>
       </div>
       {error && <p className="mt-3 text-sm text-[#9B2C2C]">{error}</p>}
-      <Button className="mt-4 w-full sm:w-auto" size="lg" disabled={busy}>
-        {busy ? "Opening…" : "Show QR"}
-      </Button>
+      {cash ? (
+        amountPaise == null ? (
+          <p className="mt-4 text-sm text-[var(--nx-muted)]">Enter the bill, then the cash the customer gave.</p>
+        ) : (
+          <CashTender
+            billPaise={amountPaise}
+            tender={tender}
+            setTender={setTender}
+            changePaise={changePaise}
+            short={short}
+            busy={busy}
+            onConfirm={() => void confirmCash()}
+          />
+        )
+      ) : (
+        <Button className="mt-4 w-full sm:w-auto" size="lg" disabled={busy}>
+          {busy ? "Opening…" : "Show QR"}
+        </Button>
+      )}
     </form>
   );
 }

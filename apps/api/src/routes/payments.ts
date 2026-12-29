@@ -39,6 +39,7 @@ const createSchema = z.object({
   confirmDuplicate: z.boolean().optional(),
   shopId: z.string().min(1).optional(),
   phonePass: z.string().max(128).optional(),
+  method: z.enum(["upi", "cash"]).optional(),
 });
 
 function actionFailed(reply: FastifyReply, error: string, err: unknown) {
@@ -91,10 +92,17 @@ export async function paymentRoutes(app: FastifyInstance) {
       }
     }
     try {
-      const { phonePass: _pass, ...paymentInput } = parsed.data;
+      const { phonePass: _pass, method, ...paymentInput } = parsed.data;
+      if (method === "cash" && !req.session) {
+        return reply.code(401).send({
+          error: "login_required",
+          message: "Cash is taken at the counter.",
+        });
+      }
       const payment = await createPayment({
         ...paymentInput,
         shopId: parsed.data.shopId ?? getActiveShop()?.id ?? null,
+        method: method === "cash" ? "cash" : "upi",
       });
       return reply.code(201).send({ payment: req.session ? payment : toPublicPayment(payment) });
     } catch (err) {

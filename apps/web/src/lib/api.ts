@@ -491,6 +491,7 @@ export const api = {
     confirmDuplicate?: boolean;
     shopId?: string;
     phonePass?: string;
+    method?: "upi" | "cash";
   }) =>
     request<{ payment: Payment }>("/api/payments", {
       method: "POST",

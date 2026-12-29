@@ -23,7 +23,7 @@ Open [http://localhost:4321/merchant](http://localhost:4321/merchant) on the sam
 
 1. Set the owner password.
 2. In **Setup**, enter your UPI ID and shop name.
-3. On **Home**, enter an amount and tap **Show QR**. When your bank shows the money, tap **Money received**.
+3. On **Home**, enter an amount. For UPI, tap **Show QR**. When your bank shows the money, tap **Money received**. For cash, tap **Cash**, enter what the customer gave, and confirm.
 
 No `.env` file is needed. To change ports or the payment time limit, copy `deploy/.env.example` to `.env`.
 
@@ -80,7 +80,7 @@ The web app is on `localhost:4321`. The first login asks for a setup code, which
 - **Time limit.** A payment closes after 5 minutes (`PAYMENT_TTL_MS`), and its stock and points are given back. If the money arrived anyway, use **Mark as paid** in Payments.
 - **Stock** is held while a sale is open. A sale below cost is stopped; below your minimum profit it warns or stops.
 - **GST** is fixed on each sale when it is confirmed. Reports use India time and a financial year from April. Shops without GST registration should set the rate to 0.
-- **Cash and UPI** are chosen on the sale page. UPI stays the default and still shows the QR. For cash, the cashier enters what the customer gave; the screen shows the change to return, and a sale is refused if that amount is less than the bill. The receipt records the bill, the cash given, and the change. Reports and tally count cash apart from UPI. Cash does not wait for a bank credit. Card at the counter is still a button on the UPI sale. Paying through a card company is not available. Stock, points, GST and the 5-minute limit still apply.
+- **Cash and UPI** are chosen on **Take a payment**. UPI stays the default and still shows the QR. Cash does not show a QR: the cashier enters what the customer gave, the screen shows the change to return, and a sale is refused if that amount is less than the bill. The same cash tender is still on the sale page after a UPI QR is opened. The receipt records the bill, the cash given, and the change. Reports and tally count cash apart from UPI. Cash does not wait for a bank credit. Card at the counter is still a button on the UPI sale. Paying through a card company is not available. Stock, points, GST and the 5-minute limit still apply.
 
 ## Shopping agents
 

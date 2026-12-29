@@ -7,7 +7,7 @@ import { getActiveShop, getShop } from "./shops.js";
 
 export type DisplayPaymentView = Pick<
   PaymentDto,
-  "id" | "amountPaise" | "status" | "upiUri" | "receivingName" | "expiresAt" | "updatedAt"
+  "id" | "amountPaise" | "status" | "upiUri" | "receivingName" | "expiresAt" | "updatedAt" | "method"
 >;
 
 export interface DisplaySessionDto {
@@ -54,8 +54,9 @@ const toView = (p: PaymentDto): DisplayPaymentView => ({
   id: p.id,
   amountPaise: p.amountPaise,
   status: p.status,
-  upiUri: p.upiUri,
+  upiUri: p.method === "cash" ? "" : p.upiUri,
   receivingName: p.receivingName,
+  method: p.method,
   expiresAt: p.expiresAt,
   updatedAt: p.updatedAt,
 });
