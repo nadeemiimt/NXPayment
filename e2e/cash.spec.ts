@@ -12,7 +12,7 @@ test.describe("Cash tender", () => {
     await page.getByLabel("Note (optional)").fill("home cash");
     await expect(page.getByLabel("Cash given")).toBeVisible();
     await expect(page.getByTestId("upi-qr")).toHaveCount(0);
-    await page.getByRole("button", { name: "₹100" }).click();
+    await page.getByRole("button", { name: "₹100", exact: true }).click();
     await expect(page.getByText("Change to return")).toBeVisible();
     await page.getByRole("button", { name: "Confirm cash" }).click();
     await expect(page).toHaveURL(/\/merchant\/receipts\//);
@@ -50,12 +50,27 @@ test.describe("Cash tender", () => {
   test("a larger note shows the change to return", async ({ page }) => {
     await takePayment(page, "67.00", "note cash");
     await page.getByRole("button", { name: "Cash" }).click();
-    await page.getByRole("button", { name: "₹100" }).click();
+    await page.getByRole("button", { name: "₹100", exact: true }).click();
     await expect(page.getByText("₹33.00")).toBeVisible();
     await page.getByRole("button", { name: "Confirm cash" }).click();
     await expect(page).toHaveURL(/\/merchant\/receipts\//);
     await expect(page.getByText("₹100.00").first()).toBeVisible();
     await expect(page.getByText("₹33.00").first()).toBeVisible();
+  });
+
+  test("two ₹500 notes add up on a ₹556 bill", async ({ page }) => {
+    await page.goto("/merchant");
+    await page.getByRole("button", { name: "Cash" }).click();
+    await page.getByLabel("Amount (₹)").fill("556");
+    await page.getByRole("button", { name: "₹500", exact: true }).click();
+    await expect(page.getByLabel("Cash given")).toHaveValue("500");
+    await expect(page.getByText("The customer gave less than the bill.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Confirm cash" })).toBeDisabled();
+    await page.getByRole("button", { name: "Add one ₹500" }).click();
+    await expect(page.getByLabel("Cash given")).toHaveValue("1000");
+    await expect(page.getByLabel("₹500 count")).toHaveText("2");
+    await expect(page.getByText("₹444.00")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Confirm cash" })).toBeEnabled();
   });
 
   test("cash less than the bill is refused", async ({ page }) => {
