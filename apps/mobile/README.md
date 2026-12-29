@@ -1,6 +1,6 @@
 # NXPayment Merchant (Flutter)
 
-Merchant till app: log in to the shop computer, confirm or reject payments, keep inventory, basic tally.
+Merchant till app: log in to the shop computer, confirm or reject payments, keep inventory, basic tally, and optional live insights.
 
 ## Run
 
@@ -14,7 +14,7 @@ flutter run
 
 On the shop computer open **Devices**, turn on network access, and type the address it shows (port 4380) into the app. Log in with the owner password or the cashier PIN. The owner can log the phone out from **Devices**.
 
-The same app runs on a phone, a tablet, or a computer-sized window. **Inventory** lists items. The owner can add or edit an item, take a photo with the camera or upload one, attach a batch photo, photograph or upload the original purchase bill, and check the bill amount against what was paid for that lot. A PDF bill is upload-only.
+The same app runs on a phone, a tablet, or a computer-sized window. **Inventory** lists items. The owner can add or edit an item, take a photo with the camera or upload one, attach a batch photo, photograph or upload the original purchase bill, and check the bill amount against what was paid for that lot. A PDF bill is upload-only. **Insights** stay off until the owner turns them on and saves a provider key.
 
 **Read bank SMS on this phone** uses that same login. There is no second key. Turning it on asks for notification access, and the app posts bank alerts while the login is valid. Logging the phone out from Devices stops it. iPhones cannot read SMS.
 

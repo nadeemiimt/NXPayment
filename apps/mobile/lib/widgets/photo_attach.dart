@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import '../models/inventory.dart';
+import '../theme.dart';
 
 class PhotoAttach extends StatelessWidget {
   const PhotoAttach({
@@ -55,7 +56,7 @@ class PhotoAttach extends StatelessWidget {
         ),
         if (error != null) ...[
           const SizedBox(height: 8),
-          Text(error!, style: const TextStyle(color: Color(0xFF9B2C2C))),
+          Text(error!, style: const TextStyle(color: nxDanger)),
         ],
         if (preview != null) ...[
           const SizedBox(height: 8),
@@ -90,7 +91,7 @@ class BillCheckBanner extends StatelessWidget {
     return Text(
       text,
       key: const Key('bill-check'),
-      style: TextStyle(color: mismatch ? const Color(0xFF9B2C2C) : const Color(0xFF0B6E4F)),
+      style: TextStyle(color: mismatch ? nxDanger : nxAccent),
     );
   }
 }

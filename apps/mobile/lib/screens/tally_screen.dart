@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/payment.dart';
 import '../services/api.dart';
+import '../theme.dart';
 
 class TallyScreen extends StatefulWidget {
   const TallyScreen({super.key, required this.api, required this.onLoggedOut});
@@ -47,13 +48,22 @@ class _TallyScreenState extends State<TallyScreen> {
           padding: const EdgeInsets.all(20),
           children: [
             if (_error != null)
-              Text(_error!, style: const TextStyle(color: Color(0xFF9B2C2C))),
+              Text(_error!, style: const TextStyle(color: nxDanger)),
             if (_tally != null) ...[
-              _row('Paid', '${_tally!.successCount}'),
-              _row('Rejected', '${_tally!.failedCount}'),
-              _row(
-                'Total sales',
-                '₹${(_tally!.totalSalesPaise / 100).toStringAsFixed(2)}',
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Column(
+                    children: [
+                      _row('Paid', '${_tally!.successCount}'),
+                      _row('Rejected', '${_tally!.failedCount}'),
+                      _row(
+                        'Total sales',
+                        '₹${(_tally!.totalSalesPaise / 100).toStringAsFixed(2)}',
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ],
           ],

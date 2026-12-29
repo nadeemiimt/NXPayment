@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../models/payment.dart';
 import '../services/api.dart';
+import '../theme.dart';
 
 class PendingScreen extends StatefulWidget {
   const PendingScreen({super.key, required this.api, required this.onLoggedOut});
@@ -80,7 +81,7 @@ class _PendingScreenState extends State<PendingScreen> {
           if (_error != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
-              child: Text(_error!, style: const TextStyle(color: Color(0xFF9B2C2C))),
+              child: Text(_error!, style: const TextStyle(color: nxDanger)),
             ),
           if (_payments.isEmpty && _error == null)
             const Padding(
@@ -99,7 +100,7 @@ class _PendingScreenState extends State<PendingScreen> {
                     Text(
                       'Confirm this amount',
                       style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                            color: const Color(0xFF5C6B63),
+                            color: nxMuted,
                           ),
                     ),
                     const SizedBox(height: 4),
@@ -121,7 +122,6 @@ class _PendingScreenState extends State<PendingScreen> {
                           child: FilledButton(
                             onPressed: busy ? null : () => _act(p, true),
                             style: FilledButton.styleFrom(
-                              backgroundColor: const Color(0xFF0B6E4F),
                               minimumSize: const Size.fromHeight(48),
                             ),
                             child: const Text('Confirm'),
@@ -132,7 +132,7 @@ class _PendingScreenState extends State<PendingScreen> {
                           child: OutlinedButton(
                             onPressed: busy ? null : () => _act(p, false),
                             style: OutlinedButton.styleFrom(
-                              foregroundColor: const Color(0xFF9B2C2C),
+                              foregroundColor: nxDanger,
                               minimumSize: const Size.fromHeight(48),
                             ),
                             child: const Text('Reject'),

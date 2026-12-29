@@ -1,6 +1,8 @@
 import { getDb } from "../db/schema.js";
 import { istDate, istHour, istWeekday } from "../lib/ist.js";
 import { daysUntilExpiry } from "../lib/margin.js";
+import { liveInsights, type LiveInsightsDto } from "./insights-llm.js";
+import { getInsightsSettings } from "./insights-settings.js";
 
 export interface InsightPattern {
   id: string;
@@ -22,6 +24,20 @@ export interface InsightsDto {
   shopId: string | null;
   patterns: InsightPattern[];
   recommendations: InsightRecommendation[];
+  settings: {
+    enabled: boolean;
+    provider: string;
+    model: string;
+    keySet: boolean;
+    keyLast4: string | null;
+    ready: boolean;
+  };
+  ai: {
+    state: "off" | "live" | "error";
+    message: string;
+    generatedAt: string | null;
+    items: Array<{ id: string; kind: "focus" | "watch"; title: string; detail: string }>;
+  };
 }
 
 interface PaymentLite {
@@ -128,11 +144,12 @@ function addPaymentPatterns(
   }
 }
 
-export function buildInsights(opts: {
+export async function buildInsights(opts: {
   from?: string;
   to?: string;
   shopId?: string | null;
-}): InsightsDto {
+  refresh?: boolean;
+}): Promise<InsightsDto> {
   const to = opts.to ?? new Date().toISOString();
   const from =
     opts.from ?? new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
@@ -229,11 +246,21 @@ export function buildInsights(opts: {
   const deprioritize = recommendations.filter((r) => r.kind === "deprioritize").slice(0, 3);
   const trimmed = [...focus, ...deprioritize];
 
+  const settings = getInsightsSettings();
+  const ai: LiveInsightsDto = await liveInsights({
+    from,
+    to,
+    shopId: opts.shopId,
+    refresh: opts.refresh,
+  });
+
   return {
     from,
     to,
     shopId: opts.shopId ?? null,
     patterns,
     recommendations: trimmed.slice(0, 6),
+    settings,
+    ai,
   };
 }

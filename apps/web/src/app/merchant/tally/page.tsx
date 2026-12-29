@@ -53,7 +53,7 @@ function Metric({
   accent?: boolean;
 }) {
   return (
-    <div className="rounded-xl border border-[var(--nx-line)] bg-white/60 px-4 py-5">
+    <div className="nx-card px-4 py-5">
       <p className="text-xs uppercase tracking-wider text-[var(--nx-muted)]">{label}</p>
       <p
         className={`font-display mt-2 text-3xl ${accent ? "text-[var(--nx-accent)]" : ""}`}

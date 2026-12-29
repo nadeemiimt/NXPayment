@@ -75,4 +75,11 @@ export const config = {
   googleTokenUrl: process.env.GOOGLE_TOKEN_URL ?? "https://oauth2.googleapis.com/token",
   gmailApiUrl: process.env.GMAIL_API_URL ?? "https://gmail.googleapis.com/gmail/v1",
   metaGraphUrl: process.env.META_GRAPH_URL ?? "https://graph.facebook.com/v21.0",
+  insightsOpenaiUrl: (process.env.INSIGHTS_OPENAI_URL ?? "https://api.openai.com/v1").replace(/\/$/, ""),
+  insightsGeminiUrl: (process.env.INSIGHTS_GEMINI_URL ?? "https://generativelanguage.googleapis.com/v1beta").replace(
+    /\/$/,
+    ""
+  ),
+  insightsGroqUrl: (process.env.INSIGHTS_GROQ_URL ?? "https://api.groq.com/openai/v1").replace(/\/$/, ""),
+  insightsCacheMs: numberSetting(process.env.INSIGHTS_CACHE_MS, 45_000),
 };

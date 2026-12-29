@@ -91,7 +91,7 @@ export default function MerchantHome() {
 
       {config?.ready && <TakePayment />}
 
-      <div className="mt-8 grid gap-4 sm:grid-cols-3">
+      <div className="mt-8 grid gap-3 sm:grid-cols-3">
         <Stat label="Waiting to confirm" value={String(pendingCount ?? "—")} href="/merchant/pending" />
         {owner && (
           <>
@@ -325,7 +325,7 @@ function TakePayment() {
 
   return (
     <form
-      className="mt-8 max-w-xl rounded-2xl border border-[var(--nx-line)] bg-white/70 p-5"
+      className="nx-card mt-8 max-w-xl p-5"
       onSubmit={(e) => {
         e.preventDefault();
         if (cash) void confirmCash();
@@ -427,7 +427,7 @@ function Stat({ label, value, href }: { label: string; value: string; href: stri
   return (
     <Link
       href={href}
-      className="block border-b border-[var(--nx-line)] px-1 py-4 transition hover:border-[var(--nx-accent)]"
+      className="nx-card block px-4 py-4 transition hover:border-[var(--nx-accent)]"
     >
       <p className="text-xs uppercase tracking-wider text-[var(--nx-muted)]">{label}</p>
       <p className="font-display mt-2 text-3xl">{value}</p>
