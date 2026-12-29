@@ -9,6 +9,12 @@ import {
   updateInventoryItem,
   type InventoryItemDto,
 } from "../services/inventory.js";
+import {
+  deleteInventoryFile,
+  getInventoryFile,
+  isInventoryFileKind,
+  putInventoryFile,
+} from "../services/inventory-files.js";
 import { SameAmountInProgressError } from "../services/payments.js";
 import { createSale, MarginGuardError, quickSale, quoteSale } from "../services/sales.js";
 import {
@@ -68,6 +74,7 @@ const inventorySchema = z.object({
     .nullable().optional(),
   saleMode: z.enum(["unit", "weight"]).optional(),
   weightUnit: z.enum(["kg", "g", "L", "ml"]).nullable().optional(),
+  purchaseBillAmountPaise: z.number().int().nonnegative().nullable().optional(),
 });
 
 const inventoryUpdateSchema = inventorySchema.partial().extend({
@@ -94,7 +101,25 @@ const isOwner = (req: FastifyRequest) => req.session?.role === "owner";
 /** Cashiers see price and stock, not what the shop paid. */
 function forRole(req: FastifyRequest, item: InventoryItemDto): InventoryItemDto {
   if (isOwner(req)) return item;
-  return { ...item, bulkQty: null, bulkCostPaise: null, pricing: null, projectedProfit: null };
+  return {
+    ...item,
+    bulkQty: null,
+    bulkCostPaise: null,
+    pricing: null,
+    projectedProfit: null,
+    hasBatchImage: false,
+    hasPurchaseBill: false,
+    batchImageMime: null,
+    purchaseBillMime: null,
+    purchaseBillAmountPaise: null,
+    billCheck: null,
+  };
+}
+
+function fileBytes(body: unknown): Buffer {
+  if (Buffer.isBuffer(body)) return body;
+  if (body instanceof Uint8Array) return Buffer.from(body);
+  throw new Error("Send the file as the request body.");
 }
 
 export async function shopRoutes(app: FastifyInstance) {
@@ -256,6 +281,50 @@ export async function shopRoutes(app: FastifyInstance) {
     try {
       deleteInventoryItem(id);
       return { ok: true };
+    } catch (err) {
+      return reply.code(404).send({ error: "not_found", message: (err as Error).message });
+    }
+  });
+
+  app.get("/api/merchant/inventory/:id/files/:kind", STAFF, async (req, reply) => {
+    const { id, kind } = req.params as { id: string; kind: string };
+    if (!isInventoryFileKind(kind)) return reply.code(404).send({ error: "not_found" });
+    if (kind !== "item-image" && !isOwner(req)) {
+      return reply.code(403).send({ error: "owner_only", message: "Only the shop owner can do this." });
+    }
+    const file = getInventoryFile(id, kind);
+    if (!file) return reply.code(404).send({ error: "not_found" });
+    return reply
+      .header("Cache-Control", "private, no-store")
+      .header("Content-Disposition", "inline")
+      .type(file.mime)
+      .send(file.bytes);
+  });
+
+  app.put("/api/merchant/inventory/:id/files/:kind", async (req, reply) => {
+    const { id, kind } = req.params as { id: string; kind: string };
+    if (!isInventoryFileKind(kind)) {
+      return reply.code(400).send({ error: "invalid_kind", message: "Unknown file kind." });
+    }
+    try {
+      putInventoryFile(id, kind, fileBytes(req.body));
+      const item = getInventoryItem(id);
+      return { item };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const code = message === "Item not found" ? 404 : 400;
+      return reply.code(code).send({ error: code === 404 ? "not_found" : "upload_failed", message });
+    }
+  });
+
+  app.delete("/api/merchant/inventory/:id/files/:kind", async (req, reply) => {
+    const { id, kind } = req.params as { id: string; kind: string };
+    if (!isInventoryFileKind(kind)) {
+      return reply.code(400).send({ error: "invalid_kind", message: "Unknown file kind." });
+    }
+    try {
+      deleteInventoryFile(id, kind);
+      return { item: getInventoryItem(id) };
     } catch (err) {
       return reply.code(404).send({ error: "not_found", message: (err as Error).message });
     }

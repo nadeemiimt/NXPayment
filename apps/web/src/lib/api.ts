@@ -232,8 +232,23 @@ export interface InventoryItem {
   weightUnit: WeightUnit | null;
   pricing: PricingBreakdown | null;
   projectedProfit: ProjectedProfit | null;
+  hasItemImage: boolean;
+  hasBatchImage: boolean;
+  hasPurchaseBill: boolean;
+  itemImageMime: string | null;
+  batchImageMime: string | null;
+  purchaseBillMime: string | null;
+  purchaseBillAmountPaise: number | null;
+  billCheck: "match" | "mismatch" | "need_amount" | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export type InventoryFileKind = "item-image" | "batch-image" | "purchase-bill";
+
+export function inventoryFileUrl(itemId: string, kind: InventoryFileKind, stamp?: string) {
+  const qs = stamp ? `?t=${encodeURIComponent(stamp)}` : "";
+  return `/api/merchant/inventory/${itemId}/files/${kind}${qs}`;
 }
 
 export interface InventoryPage {
@@ -655,6 +670,25 @@ export const api = {
     }),
   deleteInventory: (id: string) =>
     request<{ ok: boolean }>(`/api/merchant/inventory/${id}`, { method: "DELETE" }),
+  putInventoryFile: async (id: string, kind: InventoryFileKind, file: File) => {
+    const res = await fetch(`/api/merchant/inventory/${id}/files/${kind}`, {
+      method: "PUT",
+      headers: { "Content-Type": file.type || "application/octet-stream" },
+      body: file,
+      cache: "no-store",
+      signal: AbortSignal.timeout(20_000),
+    }).catch(() => {
+      throw new Error("Could not reach NXPayment. Check that it is running.");
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (data.error === "login_required") window.dispatchEvent(new Event(LOGIN_REQUIRED));
+      throw new Error(errorMessage(data, res.status));
+    }
+    return data as { item: InventoryItem };
+  },
+  deleteInventoryFile: (id: string, kind: InventoryFileKind) =>
+    request<{ item: InventoryItem }>(`/api/merchant/inventory/${id}/files/${kind}`, { method: "DELETE" }),
   previewPricing: (body: {
     bulkQty: number;
     bulkCostPaise: number;

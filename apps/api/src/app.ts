@@ -32,6 +32,7 @@ export async function buildApp(opts?: {
   extend?: (app: FastifyInstance) => Promise<void>;
 }): Promise<FastifyInstance> {
   const app = Fastify({
+    bodyLimit: 3 * 1024 * 1024,
     logger:
       opts?.logger === false
         ? false
@@ -72,6 +73,20 @@ export async function buildApp(opts?: {
       done(Object.assign(new Error("Body is not valid JSON"), { statusCode: 400 }), undefined);
     }
   });
+
+  const rawFile = { parseAs: "buffer" as const };
+  for (const type of [
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+    "application/pdf",
+    "application/octet-stream",
+  ]) {
+    app.addContentTypeParser(type, rawFile, (_req, body, done) => {
+      done(null, body);
+    });
+  }
 
   getDb();
 

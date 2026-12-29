@@ -13,6 +13,7 @@ import {
   type SaleMode,
   type WeightUnit,
 } from "../lib/weight.js";
+import { billCheck, fileMetaForItems } from "./inventory-files.js";
 import { getShop } from "./shops.js";
 
 export interface InventoryItemDto {
@@ -36,6 +37,14 @@ export interface InventoryItemDto {
   weightUnit: WeightUnit | null;
   pricing: PricingBreakdown | null;
   projectedProfit: ProjectedProfit | null;
+  hasItemImage: boolean;
+  hasBatchImage: boolean;
+  hasPurchaseBill: boolean;
+  itemImageMime: string | null;
+  batchImageMime: string | null;
+  purchaseBillMime: string | null;
+  purchaseBillAmountPaise: number | null;
+  billCheck: "match" | "mismatch" | "need_amount" | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -55,12 +64,17 @@ interface ItemRow {
   expiry_date: string | null;
   sale_mode: string;
   weight_unit: string | null;
+  purchase_bill_amount_paise: number | null;
   created_at: string;
   updated_at: string;
   location_name?: string | null;
 }
 
-function attachPricing(row: ItemRow, projectSellQty?: number): InventoryItemDto {
+function attachPricing(
+  row: ItemRow,
+  projectSellQty?: number,
+  files?: { itemImageMime: string | null; batchImageMime: string | null; purchaseBillMime: string | null }
+): InventoryItemDto {
   const saleMode = (row.sale_mode === "weight" ? "weight" : "unit") as SaleMode;
   const weightUnit = (row.weight_unit as WeightUnit | null) ?? null;
   let pricing: PricingBreakdown | null = null;
@@ -135,9 +149,22 @@ function attachPricing(row: ItemRow, projectSellQty?: number): InventoryItemDto 
     weightUnit,
     pricing,
     projectedProfit,
+    hasItemImage: !!files?.itemImageMime,
+    hasBatchImage: !!files?.batchImageMime,
+    hasPurchaseBill: !!files?.purchaseBillMime,
+    itemImageMime: files?.itemImageMime ?? null,
+    batchImageMime: files?.batchImageMime ?? null,
+    purchaseBillMime: files?.purchaseBillMime ?? null,
+    purchaseBillAmountPaise: row.purchase_bill_amount_paise ?? null,
+    billCheck: billCheck(!!files?.purchaseBillMime, row.purchase_bill_amount_paise ?? null, row.bulk_cost_paise),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+function withFiles(rows: ItemRow[], projectSellQty?: number): InventoryItemDto[] {
+  const meta = fileMetaForItems(rows.map((r) => r.id));
+  return rows.map((r) => attachPricing(r, projectSellQty, meta.get(r.id)));
 }
 
 export interface InventoryPage {
@@ -183,7 +210,7 @@ export function listInventory(
     .all(...params, pageSize, offset) as ItemRow[];
 
   return {
-    items: rows.map((r) => attachPricing(r)),
+    items: withFiles(rows),
     shopId,
     page,
     pageSize,
@@ -204,7 +231,7 @@ export function getInventoryItem(
        WHERE i.id = ? AND i.deleted_at IS NULL`
     )
     .get(id) as ItemRow | undefined;
-  return row ? attachPricing(row, projectSellQty) : null;
+  return row ? withFiles([row], projectSellQty)[0]! : null;
 }
 
 export function createInventoryItem(input: {
@@ -223,6 +250,7 @@ export function createInventoryItem(input: {
   expiryDate?: string | null;
   saleMode?: SaleMode;
   weightUnit?: WeightUnit | null;
+  purchaseBillAmountPaise?: number | null;
 }): InventoryItemDto {
   if (!getShop(input.shopId)) throw new Error("Shop not found");
   const saleMode = input.saleMode ?? "unit";
@@ -259,8 +287,8 @@ export function createInventoryItem(input: {
       `INSERT INTO inventory_items (
         id, shop_id, location_id, name, sku, qty, unit_price_paise,
         bulk_qty, bulk_cost_paise, pack_size, batch_no, expiry_date,
-        sale_mode, weight_unit, created_at, updated_at, deleted_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
+        sale_mode, weight_unit, purchase_bill_amount_paise, created_at, updated_at, deleted_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
     )
     .run(
       id,
@@ -277,6 +305,7 @@ export function createInventoryItem(input: {
       input.expiryDate ?? null,
       saleMode,
       weightUnit,
+      input.purchaseBillAmountPaise ?? null,
       now,
       now
     );
@@ -299,6 +328,7 @@ export function updateInventoryItem(
     expiryDate?: string | null;
     saleMode?: SaleMode;
     weightUnit?: WeightUnit | null;
+    purchaseBillAmountPaise?: number | null;
   }
 ): InventoryItemDto {
   const current = getInventoryItem(id);
@@ -336,6 +366,10 @@ export function updateInventoryItem(
     batchNo: input.batchNo !== undefined ? input.batchNo : current.batchNo,
     expiryDate:
       input.expiryDate !== undefined ? input.expiryDate : current.expiryDate,
+    purchaseBillAmountPaise:
+      input.purchaseBillAmountPaise !== undefined
+        ? input.purchaseBillAmountPaise
+        : current.purchaseBillAmountPaise,
   };
 
   if (saleMode === "unit") {
@@ -360,7 +394,7 @@ export function updateInventoryItem(
         name = ?, sku = ?, qty = ?, unit_price_paise = ?,
         bulk_qty = ?, bulk_cost_paise = ?, location_id = ?,
         pack_size = ?, batch_no = ?, expiry_date = ?,
-        sale_mode = ?, weight_unit = ?, updated_at = ?
+        sale_mode = ?, weight_unit = ?, purchase_bill_amount_paise = ?, updated_at = ?
        WHERE id = ?`
     )
     .run(
@@ -376,6 +410,7 @@ export function updateInventoryItem(
       next.expiryDate,
       saleMode,
       weightUnit,
+      next.purchaseBillAmountPaise,
       now,
       id
     );
