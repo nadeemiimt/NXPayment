@@ -139,6 +139,7 @@ export function findInProgressSameAmount(amountPaise: number, vpa: string): Paym
     .prepare(
       `SELECT * FROM payments
        WHERE amount_paise = ? AND receiving_vpa = ? AND status IN (${placeholders}) AND expires_at > ?
+         AND COALESCE(method, 'upi') = 'upi'
        ORDER BY created_at DESC`
     )
     .all(amountPaise, vpa, ...IN_PROGRESS_STATUSES, new Date().toISOString()) as PaymentRow[];
@@ -156,6 +157,8 @@ export interface NewPayment {
   customerId?: string | null;
   pointsRedeemed?: number;
   discountPaise?: number;
+  /** Cash at the counter. Does not create a UPI QR. */
+  method?: "upi" | "cash";
 }
 
 /**
@@ -177,22 +180,28 @@ export async function createPayment(
   if (receiving.vpa.toLowerCase() === PLACEHOLDER_VPA) throw new UpiIdMissingError();
 
   const id = nanoid(16);
+  const cash = input.method === "cash";
   const payCode = `NX${newPayCode()}`;
-  const railNote = input.note ? `${payCode} ${input.note}` : payCode;
-  const { provider: chosen } = await pickCheckoutProvider();
-  const checkout = await chosen.createPayment({
-    id,
-    amountPaise: input.amountPaise,
-    note: railNote.slice(0, 80),
-    receivingVpa: receiving.vpa,
-    receivingName: receiving.name,
-  });
-  const upiUri = checkout.upiUri;
-  if (checkout.notConfigured || !upiUri) {
-    throw new ProviderNotConfiguredError(
-      chosen.id,
-      checkout.message ?? `${chosen.id} is not configured`
-    );
+  let upiUri = "";
+  let providerId = "till_desk";
+  if (!cash) {
+    const railNote = input.note ? `${payCode} ${input.note}` : payCode;
+    const { provider: chosen } = await pickCheckoutProvider();
+    const checkout = await chosen.createPayment({
+      id,
+      amountPaise: input.amountPaise,
+      note: railNote.slice(0, 80),
+      receivingVpa: receiving.vpa,
+      receivingName: receiving.name,
+    });
+    upiUri = checkout.upiUri ?? "";
+    if (checkout.notConfigured || !upiUri) {
+      throw new ProviderNotConfiguredError(
+        chosen.id,
+        checkout.message ?? `${chosen.id} is not configured`
+      );
+    }
+    providerId = checkout.provider ?? chosen.id;
   }
 
   // Nothing below awaits, so two requests cannot both pass the checks.
@@ -203,8 +212,10 @@ export async function createPayment(
       if (getAutoConfirmSettings().onePaymentAtATime && listPendingConfirms().length > 0) {
         throw new PaymentInProgressError(listPendingConfirms());
       }
-      const conflicts = findInProgressSameAmount(input.amountPaise, receiving.vpa);
-      if (conflicts.length > 0) throw new SameAmountInProgressError(conflicts);
+      if (!cash) {
+        const conflicts = findInProgressSameAmount(input.amountPaise, receiving.vpa);
+        if (conflicts.length > 0) throw new SameAmountInProgressError(conflicts);
+      }
     }
     const now = new Date();
     getDb()
@@ -213,12 +224,12 @@ export async function createPayment(
           id, merchant_order_id, amount_paise, currency, status, note,
           receiving_vpa, receiving_name, upi_uri, idempotency_key, confirm_duplicate,
           created_at, updated_at, expires_at, shop_id, provider_id,
-          customer_id, points_redeemed, discount_paise, agent_key_id, pay_code
+          customer_id, points_redeemed, discount_paise, agent_key_id, pay_code, method
         ) VALUES (
           @id, @merchant_order_id, @amount_paise, 'INR', 'ACTIVE', @note,
           @receiving_vpa, @receiving_name, @upi_uri, @idempotency_key, @confirm_duplicate,
           @created_at, @created_at, @expires_at, @shop_id, @provider_id,
-          @customer_id, @points_redeemed, @discount_paise, @agent_key_id, @pay_code
+          @customer_id, @points_redeemed, @discount_paise, @agent_key_id, @pay_code, @method
         )`
       )
       .run({
@@ -234,19 +245,20 @@ export async function createPayment(
         created_at: now.toISOString(),
         expires_at: new Date(now.getTime() + config.paymentTtlMs).toISOString(),
         shop_id: receiving.shopId,
-        provider_id: checkout.provider ?? chosen.id,
+        provider_id: providerId,
         customer_id: input.customerId ?? null,
         points_redeemed: input.pointsRedeemed ?? 0,
         discount_paise: input.discountPaise ?? 0,
         agent_key_id: input.agentKeyId ?? null,
         pay_code: payCode,
+        method: cash ? "cash" : "upi",
       });
     scoreNewPayment(id, input.amountPaise);
     alongside?.(id);
     audit(
       id,
       "created",
-      `amount=${input.amountPaise};shop=${receiving.shopId ?? ""};provider=${chosen.id}`
+      `amount=${input.amountPaise};shop=${receiving.shopId ?? ""};provider=${providerId};method=${cash ? "cash" : "upi"}`
     );
     return getPayment(id)!;
   })();

@@ -160,7 +160,9 @@ export default function CheckoutStatusPage() {
             <p className="mt-2 text-sm text-[var(--nx-muted)]">{copy.body}</p>
             {error && <p className="mt-2 text-sm text-[#9B2C2C]">Reconnecting to the shop…</p>}
 
-            {waiting && (
+            {waiting && payment.method === "cash" ? (
+              <p className="mt-6 text-sm text-[var(--nx-muted)]">This is a cash sale at the counter. No UPI QR is needed.</p>
+            ) : waiting && payment.upiUri ? (
               <>
                 <div className="mt-6 flex justify-center rounded-xl bg-[var(--nx-mist)] p-4 sm:p-6">
                   <QRCodeSVG
@@ -192,7 +194,7 @@ export default function CheckoutStatusPage() {
                   Open for {formatCountdown(remainingMs)}
                 </p>
               </>
-            )}
+            ) : null}
 
             {payment.status === "SUCCESS" && (
               <div className="mt-6 rounded-xl bg-[var(--nx-mist)] px-4 py-5 text-center">
