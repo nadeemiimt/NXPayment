@@ -13,6 +13,7 @@ import {
 import { formatInr, newKey, parseRupees } from "@/lib/utils";
 import { useRole } from "@/components/auth-gate";
 import { CashTender, rupeesToPaise } from "@/components/cash-tender";
+import { billLinesReady, ItemBill, type BillLine } from "@/components/item-bill";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -133,13 +134,93 @@ function TakePayment() {
   const [tender, setTender] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lines, setLines] = useState<BillLine[]>([]);
+  const [itemTotalPaise, setItemTotalPaise] = useState<number | null>(null);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [saleKey, setSaleKey] = useState(() => newKey("sale"));
 
-  const amountPaise = parseRupees(rupees);
+  const billed = lines.length > 0;
+  const readyLines = billLinesReady(lines);
+  const readyKey = readyLines ? JSON.stringify(readyLines) : "";
+  const amountPaise = billed ? itemTotalPaise : parseRupees(rupees);
   const tenderedPaise = rupeesToPaise(tender);
   const changePaise = amountPaise == null || tenderedPaise == null ? null : tenderedPaise - amountPaise;
   const short = changePaise != null && changePaise < 0;
 
-  async function startUpi(confirmDuplicate = false): Promise<void> {
+  useEffect(() => {
+    if (!billed) {
+      setItemTotalPaise(null);
+      setQuoteError(null);
+      return;
+    }
+    if (!readyKey) {
+      setItemTotalPaise(null);
+      setQuoteError("Enter a quantity for each item.");
+      return;
+    }
+    const quoted = JSON.parse(readyKey) as Array<{ itemId: string; qty: number }>;
+    let cancelled = false;
+    const t = setTimeout(() => {
+      api
+        .quoteSale(quoted)
+        .then(({ quote }) => {
+          if (cancelled) return;
+          setItemTotalPaise(quote.totalPaise);
+          setQuoteError(null);
+        })
+        .catch((e) => {
+          if (cancelled) return;
+          setItemTotalPaise(null);
+          setQuoteError((e as Error).message);
+        });
+    }, 120);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [billed, readyKey]);
+
+  function changeLines(next: BillLine[]) {
+    setLines(next);
+    setSaleKey(newKey("sale"));
+    setError(null);
+  }
+
+  async function startSale(
+    method: "upi" | "cash",
+    accepted: { margin?: boolean; duplicate?: boolean } = {}
+  ): Promise<{ id: string } | null> {
+    if (!readyLines || readyLines.length === 0) {
+      setError("Add an item and a quantity.");
+      return null;
+    }
+    const { payment } = await api.createSale({
+      lines: readyLines,
+      note: note.trim() || undefined,
+      confirmDuplicate: accepted.duplicate,
+      acceptMarginWarning: accepted.margin,
+      idempotencyKey: saleKey,
+      method,
+    });
+    return payment;
+  }
+
+  async function startUpi(confirmDuplicate = false, acceptMargin = false): Promise<void> {
+    if (billed) {
+      if (amountPaise == null) return setError(quoteError ?? "Wait for the bill total.");
+      setBusy(true);
+      setError(null);
+      try {
+        const payment = await startSale("upi", { duplicate: confirmDuplicate, margin: acceptMargin });
+        if (payment) router.push(`/merchant/sale/${payment.id}`);
+        else setBusy(false);
+      } catch (err) {
+        await handleSaleError(err, amountPaise, confirmDuplicate, acceptMargin, (next) =>
+          startUpi(next.duplicate, next.margin)
+        );
+      }
+      return;
+    }
     if (amountPaise === null) return setError("Enter an amount like 120 or 120.50.");
     setBusy(true);
     setError(null);
@@ -165,20 +246,30 @@ function TakePayment() {
     }
   }
 
-  async function confirmCash(confirmDuplicate = false): Promise<void> {
-    if (amountPaise === null) return setError("Enter an amount like 120 or 120.50.");
+  async function confirmCash(confirmDuplicate = false, acceptMargin = false): Promise<void> {
+    if (amountPaise === null) {
+      return setError(billed ? (quoteError ?? "Wait for the bill total.") : "Enter an amount like 120 or 120.50.");
+    }
     if (tenderedPaise == null) return setError("Enter the cash the customer gave.");
     if (tenderedPaise < amountPaise) return setError("The customer gave less than the bill.");
     setBusy(true);
     setError(null);
     try {
-      const { payment } = await api.createPayment({
-        amountPaise,
-        note: note.trim() || undefined,
-        confirmDuplicate,
-        method: "cash",
-        idempotencyKey: newKey("cash"),
-      });
+      const payment = billed
+        ? await startSale("cash", { duplicate: confirmDuplicate, margin: acceptMargin })
+        : (
+            await api.createPayment({
+              amountPaise,
+              note: note.trim() || undefined,
+              confirmDuplicate,
+              method: "cash",
+              idempotencyKey: newKey("cash"),
+            })
+          ).payment;
+      if (!payment) {
+        setBusy(false);
+        return;
+      }
       try {
         const paid = await api.payInPerson(payment.id, "cash", tenderedPaise);
         router.push(`/merchant/receipts/${paid.payment.id}`);
@@ -188,6 +279,12 @@ function TakePayment() {
         router.push(`/merchant/sale/${payment.id}`);
       }
     } catch (err) {
+      if (billed) {
+        await handleSaleError(err, amountPaise, confirmDuplicate, acceptMargin, (next) =>
+          confirmCash(next.duplicate, next.margin)
+        );
+        return;
+      }
       const e = err as ApiError;
       setBusy(false);
       if (e.code === "same_amount_in_progress" && !confirmDuplicate) {
@@ -199,6 +296,31 @@ function TakePayment() {
       }
       setError(e.message);
     }
+  }
+
+  async function handleSaleError(
+    err: unknown,
+    billPaise: number,
+    confirmDuplicate: boolean,
+    acceptMargin: boolean,
+    retry: (next: { duplicate: boolean; margin: boolean }) => Promise<void>
+  ) {
+    const e = err as ApiError;
+    setBusy(false);
+    if (e.status === 409 && e.code === "margin_guard" && !acceptMargin) {
+      if (window.confirm(`${e.message}\n\nSell anyway?`)) {
+        return retry({ duplicate: confirmDuplicate, margin: true });
+      }
+      return;
+    }
+    if (e.code === "same_amount_in_progress" && !confirmDuplicate) {
+      const ok = window.confirm(
+        `Another payment of ${formatInr(billPaise)} is still open, so the two will look the same in your bank messages.\n\nStart this one too?`
+      );
+      if (ok) return retry({ duplicate: true, margin: acceptMargin });
+      return;
+    }
+    setError(e.message);
   }
 
   return (
@@ -236,18 +358,27 @@ function TakePayment() {
           Cash
         </Button>
       </div>
+      <ItemBill
+        lines={lines}
+        setLines={changeLines}
+        totalPaise={itemTotalPaise}
+        quoteError={quoteError}
+        disabled={busy}
+      />
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
-        <label className="block text-sm font-medium">
-          Amount (₹)
-          <Input
-            className="mt-1.5 h-12 text-lg"
-            inputMode="decimal"
-            value={rupees}
-            onChange={(e) => setRupees(e.target.value)}
-            required
-          />
-        </label>
-        <label className="block text-sm font-medium">
+        {!billed && (
+          <label className="block text-sm font-medium">
+            Amount (₹)
+            <Input
+              className="mt-1.5 h-12 text-lg"
+              inputMode="decimal"
+              value={rupees}
+              onChange={(e) => setRupees(e.target.value)}
+              required
+            />
+          </label>
+        )}
+        <label className={`block text-sm font-medium ${billed ? "sm:col-span-2" : ""}`}>
           Note (optional)
           <Input
             className="mt-1.5 h-12"
@@ -261,7 +392,9 @@ function TakePayment() {
       {error && <p className="mt-3 text-sm text-[#9B2C2C]">{error}</p>}
       {cash ? (
         amountPaise == null ? (
-          <p className="mt-4 text-sm text-[var(--nx-muted)]">Enter the bill, then the cash the customer gave.</p>
+          <p className="mt-4 text-sm text-[var(--nx-muted)]">
+            {billed ? "Set the item quantities, then the cash the customer gave." : "Enter the bill, then the cash the customer gave."}
+          </p>
         ) : (
           <CashTender
             billPaise={amountPaise}
@@ -274,7 +407,7 @@ function TakePayment() {
           />
         )
       ) : (
-        <Button className="mt-4 w-full sm:w-auto" size="lg" disabled={busy}>
+        <Button className="mt-4 w-full sm:w-auto" size="lg" disabled={busy || (billed && amountPaise == null)}>
           {busy ? "Opening…" : "Show QR"}
         </Button>
       )}

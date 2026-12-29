@@ -683,6 +683,33 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  quoteSale: (lines: Array<{ itemId: string; qty: number }>) =>
+    request<{
+      quote: {
+        totalPaise: number;
+        subtotalPaise: number;
+        gstAddedPaise: number;
+        lines: Array<{ itemId: string; name: string; qty: number; linePaise: number }>;
+      };
+    }>("/api/merchant/sales/quote", {
+      method: "POST",
+      body: JSON.stringify({ lines }),
+    }),
+  createSale: (body: {
+    lines: Array<{ itemId: string; qty: number }>;
+    confirmDuplicate?: boolean;
+    note?: string;
+    acceptMarginWarning?: boolean;
+    idempotencyKey?: string;
+    method?: "upi" | "cash";
+  }) =>
+    request<{ payment: Payment; billPaise: number; discountPaise: number; pointsRedeemed: number }>(
+      "/api/merchant/sales",
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      }
+    ),
   getLoyaltyRules: () => request<{ rules: LoyaltyRules }>("/api/merchant/loyalty/rules"),
   updateLoyaltyRules: (body: Partial<LoyaltyRules>) =>
     request<{ rules: LoyaltyRules }>("/api/merchant/loyalty/rules", {

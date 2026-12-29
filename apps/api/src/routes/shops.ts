@@ -10,7 +10,7 @@ import {
   type InventoryItemDto,
 } from "../services/inventory.js";
 import { SameAmountInProgressError } from "../services/payments.js";
-import { MarginGuardError, quickSale } from "../services/sales.js";
+import { createSale, MarginGuardError, quickSale, quoteSale } from "../services/sales.js";
 import {
   createLocation,
   createShop,
@@ -328,6 +328,67 @@ export async function shopRoutes(app: FastifyInstance) {
       return reply
         .code(400)
         .send({ error: "quick_sale_failed", message: (err as Error).message });
+    }
+  });
+
+  const saleLines = z
+    .array(z.object({ itemId: z.string().min(1), qty: z.number().positive() }))
+    .min(1)
+    .max(50);
+
+  app.post("/api/merchant/sales/quote", STAFF, async (req, reply) => {
+    const parsed = z.object({ lines: saleLines }).safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "invalid_body", details: parsed.error.flatten() });
+    }
+    try {
+      return { quote: quoteSale(parsed.data.lines) };
+    } catch (err) {
+      return reply.code(400).send({ error: "quote_failed", message: (err as Error).message });
+    }
+  });
+
+  app.post("/api/merchant/sales", STAFF, async (req, reply) => {
+    const parsed = z
+      .object({
+        lines: saleLines,
+        confirmDuplicate: z.boolean().optional(),
+        note: z.string().max(256).optional(),
+        acceptMarginWarning: z.boolean().optional(),
+        idempotencyKey: z.string().min(8).max(128).optional(),
+        method: z.enum(["upi", "cash"]).optional(),
+      })
+      .safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "invalid_body", details: parsed.error.flatten() });
+    }
+    try {
+      const { margin, ...sale } = await createSale(parsed.data);
+      return reply.code(201).send({
+        ...sale,
+        margin: isOwner(req) ? margin : null,
+      });
+    } catch (err) {
+      if (err instanceof MarginGuardError) {
+        const block = err.margin.action === "block";
+        return reply.code(block ? 400 : 409).send({
+          error: "margin_guard",
+          message: isOwner(req)
+            ? err.margin.message
+            : block
+              ? "The price is too low to sell. Ask the owner."
+              : "The profit on this sale is below the shop's minimum.",
+          margin: isOwner(req) ? err.margin : { action: err.margin.action },
+        });
+      }
+      if (err instanceof SameAmountInProgressError) {
+        return reply.code(409).send({
+          error: "same_amount_in_progress",
+          message: "Another payment of this amount is still open.",
+          existing: err.existing,
+        });
+      }
+      return reply.code(400).send({ error: "sale_failed", message: (err as Error).message });
     }
   });
 }
