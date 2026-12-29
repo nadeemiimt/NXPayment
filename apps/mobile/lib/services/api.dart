@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:http/http.dart' as http;
+import '../models/inventory.dart';
 import '../models/payment.dart';
 
 /// The login ended: a new password, or the owner logged this phone out.
@@ -68,6 +70,95 @@ class NxApi {
 
   Future<void> logout() => _post('/api/auth/logout', {});
 
+  Future<({List<ShopInfo> shops, String? activeShopId})> shops() async {
+    final body = await _get('/api/merchant/shops');
+    return (
+      shops: (body['shops'] as List<dynamic>)
+          .map((e) => ShopInfo.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      activeShopId: body['activeShopId'] as String?,
+    );
+  }
+
+  Future<List<LocationInfo>> locations(String shopId) async {
+    final body = await _get('/api/merchant/locations?shopId=${Uri.encodeQueryComponent(shopId)}');
+    return (body['locations'] as List<dynamic>)
+        .map((e) => LocationInfo.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<InventoryPage> inventory({
+    String? shopId,
+    int page = 1,
+    int pageSize = 25,
+    String? q,
+  }) async {
+    final params = <String, String>{
+      'page': '$page',
+      'pageSize': '$pageSize',
+      if (shopId != null) 'shopId': shopId,
+      if (q != null && q.isNotEmpty) 'q': q,
+    };
+    final body = await _get('/api/merchant/inventory?${Uri(queryParameters: params).query}');
+    return InventoryPage.fromJson(body);
+  }
+
+  Future<InventoryItem> inventoryItem(String id) async {
+    final body = await _get('/api/merchant/inventory/$id');
+    return InventoryItem.fromJson(body['item'] as Map<String, dynamic>);
+  }
+
+  Future<InventoryItem> createInventory(Map<String, dynamic> data) async {
+    final body = await _post('/api/merchant/inventory', data);
+    return InventoryItem.fromJson(body['item'] as Map<String, dynamic>);
+  }
+
+  Future<InventoryItem> updateInventory(String id, Map<String, dynamic> data) async {
+    final body = await _putJson('/api/merchant/inventory/$id', data);
+    return InventoryItem.fromJson(body['item'] as Map<String, dynamic>);
+  }
+
+  Future<InventoryItem> putInventoryFile(String id, String kind, List<int> bytes, String mime) async {
+    final body = await _send(
+      _client.put(
+        Uri.parse('${session.baseUrl}/api/merchant/inventory/$id/files/$kind'),
+        headers: {..._auth, 'Content-Type': mime},
+        body: bytes,
+      ),
+    );
+    return InventoryItem.fromJson(body['item'] as Map<String, dynamic>);
+  }
+
+  Future<InventoryItem> deleteInventoryFile(String id, String kind) async {
+    final body = await _send(
+      _client.delete(
+        Uri.parse('${session.baseUrl}/api/merchant/inventory/$id/files/$kind'),
+        headers: _auth,
+      ),
+    );
+    return InventoryItem.fromJson(body['item'] as Map<String, dynamic>);
+  }
+
+  Future<Uint8List?> inventoryFileBytes(String id, String kind) async {
+    final http.Response res;
+    try {
+      res = await _client
+          .get(
+            Uri.parse('${session.baseUrl}/api/merchant/inventory/$id/files/$kind'),
+            headers: _auth,
+          )
+          .timeout(_timeout);
+    } on Exception {
+      throw ApiFailure('Could not reach the shop computer. Check the address and the Wi-Fi.');
+    }
+    if (res.statusCode == 401) throw LoggedOut();
+    if (res.statusCode == 404) return null;
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw ApiFailure('Could not load that file.');
+    }
+    return res.bodyBytes;
+  }
+
   Future<Payment> _close(String id, String action, Map<String, dynamic> data) async {
     final body = await _post('/api/payments/$id/$action', data);
     return Payment.fromJson(body['payment'] as Map<String, dynamic>);
@@ -80,6 +171,14 @@ class NxApi {
 
   Future<Map<String, dynamic>> _post(String path, Map<String, dynamic> data) => _send(
         _client.post(
+          Uri.parse('${session.baseUrl}$path'),
+          headers: {..._auth, 'Content-Type': 'application/json'},
+          body: jsonEncode(data),
+        ),
+      );
+
+  Future<Map<String, dynamic>> _putJson(String path, Map<String, dynamic> data) => _send(
+        _client.put(
           Uri.parse('${session.baseUrl}$path'),
           headers: {..._auth, 'Content-Type': 'application/json'},
           body: jsonEncode(data),

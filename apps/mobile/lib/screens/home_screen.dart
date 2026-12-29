@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../models/payment.dart';
 import '../services/api.dart';
 import '../services/bank_alerts.dart';
+import 'inventory_screen.dart';
 import 'pending_screen.dart';
 import 'tally_screen.dart';
 
@@ -117,6 +118,20 @@ class _HomeScreenState extends State<HomeScreen> {
                 minimumSize: const Size.fromHeight(52),
               ),
               child: const Text('Review pending'),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton(
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => InventoryScreen(api: widget.api, onLoggedOut: widget.onLoggedOut),
+                  ),
+                );
+              },
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(52),
+              ),
+              child: const Text('Inventory'),
             ),
             const SizedBox(height: 12),
             if (widget.api.session.isOwner)

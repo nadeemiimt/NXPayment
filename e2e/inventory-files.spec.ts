@@ -16,13 +16,16 @@ test("item photo, batch photo, and purchase bill cross-check", async ({ page }) 
   await page.getByLabel("Bought in a lot of (pieces)").fill("100");
   await page.getByLabel("Paid for that lot (₹)").fill("200");
   await page.getByLabel("Batch no. (optional)").fill("B12");
-  await page.getByLabel("Item image").setInputFiles({ name: "item.png", mimeType: "image/png", buffer: PNG });
-  await page.getByLabel("Batch image for reference").setInputFiles({
+  await expect(page.getByRole("button", { name: "Take photo" })).toHaveCount(3);
+  await expect(page.getByRole("button", { name: "Upload photo" })).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "Upload bill" })).toBeVisible();
+  await page.getByLabel("Item image", { exact: true }).setInputFiles({ name: "item.png", mimeType: "image/png", buffer: PNG });
+  await page.getByLabel("Batch image for reference", { exact: true }).setInputFiles({
     name: "batch.png",
     mimeType: "image/png",
     buffer: PNG,
   });
-  await page.getByLabel("Original purchase bill").setInputFiles({
+  await page.getByLabel("Original purchase bill", { exact: true }).setInputFiles({
     name: "bill.png",
     mimeType: "image/png",
     buffer: PNG,
