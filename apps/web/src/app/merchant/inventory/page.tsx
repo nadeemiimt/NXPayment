@@ -15,6 +15,7 @@ import {
 } from "@/lib/api";
 import { formatInr } from "@/lib/utils";
 import { useRole } from "@/components/auth-gate";
+import { InventoryPhotoField } from "@/components/inventory-photo-field";
 import { SellDialog } from "@/components/sell-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -362,48 +363,45 @@ export default function InventoryPage() {
           </>
         )}
 
-        <Field label="Item image" wide>
-          <Input
-            type="file"
-            accept="image/jpeg,image/png,image/webp,image/gif"
-            onChange={(e) => setItemImage(e.target.files?.[0] ?? null)}
-          />
-          <FilePreview
-            file={itemImage}
-            existingUrl={editing?.hasItemImage ? inventoryFileUrl(editing.id, "item-image", editing.updatedAt) : null}
-            alt="Item image"
-            onRemove={editing?.hasItemImage ? () => void removeFile("item-image") : undefined}
-          />
-        </Field>
-        <Field label="Batch image for reference" wide>
-          <Input
-            type="file"
-            accept="image/jpeg,image/png,image/webp,image/gif"
-            onChange={(e) => setBatchImage(e.target.files?.[0] ?? null)}
-          />
-          <FilePreview
-            file={batchImage}
-            existingUrl={editing?.hasBatchImage ? inventoryFileUrl(editing.id, "batch-image", editing.updatedAt) : null}
-            alt="Batch image"
-            onRemove={editing?.hasBatchImage ? () => void removeFile("batch-image") : undefined}
-          />
-        </Field>
-        <Field label="Original purchase bill" wide>
-          <Input
-            type="file"
-            accept="image/jpeg,image/png,image/webp,image/gif,application/pdf"
-            onChange={(e) => setPurchaseBill(e.target.files?.[0] ?? null)}
-          />
-          <FilePreview
-            file={purchaseBill}
-            existingUrl={
-              editing?.hasPurchaseBill ? inventoryFileUrl(editing.id, "purchase-bill", editing.updatedAt) : null
-            }
-            mime={purchaseBill?.type || editing?.purchaseBillMime}
-            alt="Purchase bill"
-            onRemove={editing?.hasPurchaseBill ? () => void removeFile("purchase-bill") : undefined}
-          />
-        </Field>
+        <InventoryPhotoField
+          label="Item image"
+          uploadLabel="Upload photo"
+          accept="image/jpeg,image/png,image/webp,image/gif"
+          allowCamera
+          file={itemImage}
+          onFile={setItemImage}
+          existingUrl={editing?.hasItemImage ? inventoryFileUrl(editing.id, "item-image", editing.updatedAt) : null}
+          alt="Item image"
+          onRemove={editing?.hasItemImage ? () => void removeFile("item-image") : undefined}
+        />
+        <InventoryPhotoField
+          label="Batch image for reference"
+          uploadLabel="Upload photo"
+          accept="image/jpeg,image/png,image/webp,image/gif"
+          allowCamera
+          file={batchImage}
+          onFile={setBatchImage}
+          existingUrl={editing?.hasBatchImage ? inventoryFileUrl(editing.id, "batch-image", editing.updatedAt) : null}
+          alt="Batch image"
+          onRemove={editing?.hasBatchImage ? () => void removeFile("batch-image") : undefined}
+        />
+        <InventoryPhotoField
+          label="Original purchase bill"
+          uploadLabel="Upload bill"
+          accept="image/jpeg,image/png,image/webp,image/gif,application/pdf"
+          allowCamera
+          file={purchaseBill}
+          onFile={setPurchaseBill}
+          existingUrl={
+            editing?.hasPurchaseBill ? inventoryFileUrl(editing.id, "purchase-bill", editing.updatedAt) : null
+          }
+          mime={purchaseBill?.type || editing?.purchaseBillMime}
+          alt="Purchase bill"
+          onRemove={editing?.hasPurchaseBill ? () => void removeFile("purchase-bill") : undefined}
+        />
+        <p className="sm:col-span-2 text-sm font-normal text-[var(--nx-muted)]">
+          A PDF of the bill can be uploaded. A paper bill can be photographed.
+        </p>
         <Field label="Amount on the bill (₹)">
           <Input
             type="number"

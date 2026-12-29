@@ -28,5 +28,9 @@
 	<string>MainMenu</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSCameraUsageDescription</key>
+	<string>NXPayment uses the camera to photograph items, batches, and purchase bills.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>NXPayment uses your photos to attach item pictures and purchase bills.</string>
 </dict>
 </plist>

@@ -63,6 +63,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(paths, ['/api/payments/pending']);
     expect(find.text('Open tally'), findsNothing);
+    expect(find.text('Inventory'), findsOneWidget);
   });
 
   testWidgets('goes back to the login when the owner logs the phone out', (tester) async {
