@@ -40,7 +40,7 @@ function hasColumn(database: Db, table: string, column: string): boolean {
   return cols.some((c) => c.name === column);
 }
 
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 function hasTable(database: Db, name: string): boolean {
   return !!database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
@@ -195,11 +195,22 @@ function migrate(database: Db) {
       expiry_date TEXT,
       sale_mode TEXT NOT NULL DEFAULT 'unit',
       weight_unit TEXT,
+      purchase_bill_amount_paise INTEGER,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       deleted_at TEXT,
       FOREIGN KEY (shop_id) REFERENCES shops(id),
       FOREIGN KEY (location_id) REFERENCES locations(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS inventory_files (
+      item_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      mime TEXT NOT NULL,
+      bytes BLOB NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (item_id, kind),
+      FOREIGN KEY (item_id) REFERENCES inventory_items(id)
     );
 
     CREATE TABLE IF NOT EXISTS sale_lines (
@@ -345,6 +356,20 @@ function migrate(database: Db) {
   if (!hasColumn(database, "inventory_items", "weight_unit")) {
     database.exec(`ALTER TABLE inventory_items ADD COLUMN weight_unit TEXT`);
   }
+  if (!hasColumn(database, "inventory_items", "purchase_bill_amount_paise")) {
+    database.exec(`ALTER TABLE inventory_items ADD COLUMN purchase_bill_amount_paise INTEGER`);
+  }
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS inventory_files (
+      item_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      mime TEXT NOT NULL,
+      bytes BLOB NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (item_id, kind),
+      FOREIGN KEY (item_id) REFERENCES inventory_items(id)
+    );
+  `);
   if (!hasColumn(database, "payments", "shop_id")) {
     database.exec(`ALTER TABLE payments ADD COLUMN shop_id TEXT`);
   }

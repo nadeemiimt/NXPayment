@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   api,
+  inventoryFileUrl,
+  type InventoryFileKind,
   type InventoryItem,
   type Location,
   type PricingBreakdown,
@@ -23,6 +25,21 @@ function paiseFromRupees(raw: string): number {
   return Math.round(n * 100);
 }
 
+function billCheckText(
+  check: InventoryItem["billCheck"] | "match" | "mismatch" | "need_amount" | null,
+  billPaise: number | null,
+  lotPaise: number | null
+) {
+  if (check === "match" && lotPaise != null) {
+    return `The bill amount matches the initial purchase of ${formatInr(lotPaise)}.`;
+  }
+  if (check === "mismatch" && billPaise != null && lotPaise != null) {
+    return `The bill amount ${formatInr(billPaise)} does not match the initial purchase of ${formatInr(lotPaise)}.`;
+  }
+  if (check === "need_amount") return "Enter the amount on the bill to cross-check the initial purchase.";
+  return null;
+}
+
 export default function InventoryPage() {
   const owner = useRole() === "owner";
   const [shop, setShop] = useState<Shop | null>(null);
@@ -35,6 +52,7 @@ export default function InventoryPage() {
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<InventoryItem | null>(null);
   const [selling, setSelling] = useState<InventoryItem | null>(null);
+  const [checking, setChecking] = useState<InventoryItem | null>(null);
   const [formOpen, setFormOpen] = useState(false);
 
   const [name, setName] = useState("");
@@ -50,6 +68,10 @@ export default function InventoryPage() {
   const [packSize, setPackSize] = useState("");
   const [batchNo, setBatchNo] = useState("");
   const [expiryDate, setExpiryDate] = useState("");
+  const [billAmountInr, setBillAmountInr] = useState("");
+  const [itemImage, setItemImage] = useState<File | null>(null);
+  const [batchImage, setBatchImage] = useState<File | null>(null);
+  const [purchaseBill, setPurchaseBill] = useState<File | null>(null);
   const [preview, setPreview] = useState<{
     pricing: PricingBreakdown;
     projectedProfit: ProjectedProfit;
@@ -71,6 +93,7 @@ export default function InventoryPage() {
     setTotalPages(inv.totalPages);
     setTotal(inv.total);
     setLocations(loc.locations);
+    setChecking((current) => (current ? inv.items.find((i) => i.id === current.id) ?? current : null));
   }, [page, search]);
 
   useEffect(() => {
@@ -120,11 +143,16 @@ export default function InventoryPage() {
     setPackSize("");
     setBatchNo("");
     setExpiryDate("");
+    setBillAmountInr("");
+    setItemImage(null);
+    setBatchImage(null);
+    setPurchaseBill(null);
   }
 
   function fillEdit(item: InventoryItem) {
     setEditing(item);
     setFormOpen(true);
+    setChecking(null);
     setName(item.name);
     setSku(item.sku ?? "");
     setSaleMode(item.saleMode);
@@ -142,6 +170,39 @@ export default function InventoryPage() {
     setPackSize(item.packSize ?? "");
     setBatchNo(item.batchNo ?? "");
     setExpiryDate(item.expiryDate ?? "");
+    setBillAmountInr(item.purchaseBillAmountPaise != null ? String(item.purchaseBillAmountPaise / 100) : "");
+    setItemImage(null);
+    setBatchImage(null);
+    setPurchaseBill(null);
+  }
+
+  const formBillPaise = billAmountInr === "" ? null : paiseFromRupees(billAmountInr);
+  const formLotPaise = bulkCostInr === "" ? null : paiseFromRupees(bulkCostInr);
+  const formHasBill = !!purchaseBill || !!editing?.hasPurchaseBill;
+  const formBillCheck = !formHasBill
+    ? null
+    : formBillPaise == null || formLotPaise == null
+      ? "need_amount"
+      : formBillPaise === formLotPaise
+        ? "match"
+        : "mismatch";
+
+  async function saveFiles(itemId: string) {
+    if (itemImage) await api.putInventoryFile(itemId, "item-image", itemImage);
+    if (batchImage) await api.putInventoryFile(itemId, "batch-image", batchImage);
+    if (purchaseBill) await api.putInventoryFile(itemId, "purchase-bill", purchaseBill);
+  }
+
+  async function removeFile(kind: InventoryFileKind) {
+    if (!editing) return;
+    setError(null);
+    try {
+      const { item } = await api.deleteInventoryFile(editing.id, kind);
+      setEditing(item);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not remove the file");
+    }
   }
 
   return (
@@ -177,12 +238,15 @@ export default function InventoryPage() {
             packSize: packSize || null,
             batchNo: batchNo || null,
             expiryDate: expiryDate || null,
+            purchaseBillAmountPaise: billAmountInr === "" ? null : paiseFromRupees(billAmountInr),
           };
           if (saleMode === "weight") body.qtyDisplay = Number(qty) || 0;
           else body.qty = Number(qty) || 0;
           try {
-            if (editing) await api.updateInventory(editing.id, body);
-            else await api.createInventory(body);
+            const saved = editing
+              ? await api.updateInventory(editing.id, body)
+              : await api.createInventory(body);
+            await saveFiles(saved.item.id);
             resetForm();
             setFormOpen(false);
             await load();
@@ -284,18 +348,75 @@ export default function InventoryPage() {
           </Field>
         )}
 
+        <Field label="Batch no. (optional)">
+          <Input value={batchNo} onChange={(e) => setBatchNo(e.target.value)} />
+        </Field>
         {isPharmacy && (
           <>
             <Field label="Pack size">
               <Input value={packSize} onChange={(e) => setPackSize(e.target.value)} />
             </Field>
-            <Field label="Batch no.">
-              <Input value={batchNo} onChange={(e) => setBatchNo(e.target.value)} />
-            </Field>
             <Field label="Expiry date">
               <Input type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} />
             </Field>
           </>
+        )}
+
+        <Field label="Item image" wide>
+          <Input
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/gif"
+            onChange={(e) => setItemImage(e.target.files?.[0] ?? null)}
+          />
+          <FilePreview
+            file={itemImage}
+            existingUrl={editing?.hasItemImage ? inventoryFileUrl(editing.id, "item-image", editing.updatedAt) : null}
+            alt="Item image"
+            onRemove={editing?.hasItemImage ? () => void removeFile("item-image") : undefined}
+          />
+        </Field>
+        <Field label="Batch image for reference" wide>
+          <Input
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/gif"
+            onChange={(e) => setBatchImage(e.target.files?.[0] ?? null)}
+          />
+          <FilePreview
+            file={batchImage}
+            existingUrl={editing?.hasBatchImage ? inventoryFileUrl(editing.id, "batch-image", editing.updatedAt) : null}
+            alt="Batch image"
+            onRemove={editing?.hasBatchImage ? () => void removeFile("batch-image") : undefined}
+          />
+        </Field>
+        <Field label="Original purchase bill" wide>
+          <Input
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/gif,application/pdf"
+            onChange={(e) => setPurchaseBill(e.target.files?.[0] ?? null)}
+          />
+          <FilePreview
+            file={purchaseBill}
+            existingUrl={
+              editing?.hasPurchaseBill ? inventoryFileUrl(editing.id, "purchase-bill", editing.updatedAt) : null
+            }
+            mime={purchaseBill?.type || editing?.purchaseBillMime}
+            alt="Purchase bill"
+            onRemove={editing?.hasPurchaseBill ? () => void removeFile("purchase-bill") : undefined}
+          />
+        </Field>
+        <Field label="Amount on the bill (₹)">
+          <Input
+            type="number"
+            min={0}
+            step="0.01"
+            value={billAmountInr}
+            onChange={(e) => setBillAmountInr(e.target.value)}
+          />
+        </Field>
+        {formHasBill && (
+          <p className="sm:col-span-2 text-sm" data-testid="bill-check">
+            {billCheckText(formBillCheck, formBillPaise, formLotPaise)}
+          </p>
         )}
 
         {preview && (
@@ -339,6 +460,44 @@ export default function InventoryPage() {
           </Button>
         </div>
       </form>}
+
+      {owner && checking && (
+        <section className="mt-6 max-w-3xl rounded-2xl border border-[var(--nx-line)] bg-white/60 p-5">
+          <h2 className="font-display text-xl">Check purchase bill for {checking.name}</h2>
+          <p className="mt-2 text-sm text-[var(--nx-muted)]">
+            Initial purchase {checking.bulkCostPaise != null ? formatInr(checking.bulkCostPaise) : "—"}.
+            {checking.purchaseBillAmountPaise != null
+              ? ` Amount on the bill ${formatInr(checking.purchaseBillAmountPaise)}.`
+              : ""}
+          </p>
+          <p className="mt-2 text-sm" data-testid="saved-bill-check">
+            {billCheckText(checking.billCheck, checking.purchaseBillAmountPaise, checking.bulkCostPaise)}
+          </p>
+          {checking.hasPurchaseBill && (
+            <div className="mt-3">
+              <FilePreview
+                file={null}
+                existingUrl={inventoryFileUrl(checking.id, "purchase-bill", checking.updatedAt)}
+                mime={checking.purchaseBillMime}
+                alt={`Purchase bill for ${checking.name}`}
+              />
+            </div>
+          )}
+          {checking.hasBatchImage && (
+            <div className="mt-3">
+              <p className="text-sm font-medium">Batch image</p>
+              <FilePreview
+                file={null}
+                existingUrl={inventoryFileUrl(checking.id, "batch-image", checking.updatedAt)}
+                alt={`Batch image for ${checking.name}`}
+              />
+            </div>
+          )}
+          <Button className="mt-4" type="button" variant="ghost" onClick={() => setChecking(null)}>
+            Close
+          </Button>
+        </section>
+      )}
 
       <div className="mt-8 flex flex-wrap items-center gap-3">
         <Input
@@ -390,12 +549,31 @@ export default function InventoryPage() {
             {items.map((item) => (
               <tr key={item.id} className="border-t border-[var(--nx-line)]">
                 <td className="py-3 pr-3">
-                  <div className="font-medium">{item.name}</div>
-                  <div className="text-xs text-[var(--nx-muted)]">
-                    {item.saleMode === "weight" ? `loose, by ${item.weightUnit}` : "piece"}
-                    {item.sku ? ` · ${item.sku}` : ""}
-                    {item.locationName ? ` · ${item.locationName}` : ""}
-                    {item.expiryDate ? ` · expires ${item.expiryDate}` : ""}
+                  <div className="flex items-start gap-3">
+                    {item.hasItemImage && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={inventoryFileUrl(item.id, "item-image", item.updatedAt)}
+                        alt=""
+                        className="h-12 w-12 rounded-md object-cover"
+                      />
+                    )}
+                    <div>
+                      <div className="font-medium">{item.name}</div>
+                      <div className="text-xs text-[var(--nx-muted)]">
+                        {item.saleMode === "weight" ? `loose, by ${item.weightUnit}` : "piece"}
+                        {item.sku ? ` · ${item.sku}` : ""}
+                        {item.locationName ? ` · ${item.locationName}` : ""}
+                        {item.batchNo ? ` · batch ${item.batchNo}` : ""}
+                        {item.expiryDate ? ` · expires ${item.expiryDate}` : ""}
+                      </div>
+                      {owner && item.billCheck === "match" && (
+                        <div className="text-xs text-[var(--nx-accent)]">Bill matches the initial purchase</div>
+                      )}
+                      {owner && item.billCheck === "mismatch" && (
+                        <div className="text-xs text-[#9B2C2C]">Bill does not match the initial purchase</div>
+                      )}
+                    </div>
                   </div>
                 </td>
                 <td className="py-3 pr-3">
@@ -424,6 +602,19 @@ export default function InventoryPage() {
                   </Button>
                   {owner && (
                     <>
+                      {item.hasPurchaseBill && (
+                        <button
+                          type="button"
+                          className="ml-3 text-[var(--nx-accent)] underline"
+                          onClick={() => {
+                            setChecking(item);
+                            setFormOpen(false);
+                            resetForm();
+                          }}
+                        >
+                          Check bill
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="ml-3 text-[var(--nx-accent)] underline"
@@ -470,5 +661,53 @@ function Field({ label, wide, children }: { label: string; wide?: boolean; child
       {label}
       <div className="mt-1.5">{children}</div>
     </label>
+  );
+}
+
+function FilePreview({
+  file,
+  existingUrl,
+  mime,
+  alt,
+  onRemove,
+}: {
+  file: File | null;
+  existingUrl: string | null;
+  mime?: string | null;
+  alt: string;
+  onRemove?: () => void;
+}) {
+  const [localUrl, setLocalUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!file) {
+      setLocalUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setLocalUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+
+  const url = localUrl ?? existingUrl;
+  if (!url) return null;
+  const type = file?.type || mime || "";
+  const isPdf = type === "application/pdf" || url.endsWith(".pdf");
+
+  return (
+    <div className="mt-2 flex flex-wrap items-start gap-3">
+      {isPdf ? (
+        <a className="text-sm text-[var(--nx-accent)] underline" href={url} target="_blank" rel="noreferrer">
+          Open purchase bill
+        </a>
+      ) : (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={url} alt={alt} className="max-h-40 rounded-md border border-[var(--nx-line)] object-contain" />
+      )}
+      {onRemove && (
+        <button type="button" className="text-sm text-[var(--nx-muted)] underline" onClick={onRemove}>
+          Remove
+        </button>
+      )}
+    </div>
   );
 }

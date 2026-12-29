@@ -70,7 +70,7 @@ export default function ShopsPage() {
     <div>
       <h1 className="font-display text-3xl font-semibold">Shops & locations</h1>
       <p className="mt-2 max-w-2xl text-[var(--nx-muted)]">
-        Sales, stock and the counter display follow the active shop. Pharmacies also get batch and expiry
+        Sales, stock and the counter display follow the active shop. Pharmacies also get pack size and expiry
         fields.
       </p>
       {error && <p className="mt-3 text-sm text-[#9B2C2C]">{error}</p>}
