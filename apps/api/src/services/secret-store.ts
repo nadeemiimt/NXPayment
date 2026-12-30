@@ -10,7 +10,8 @@ export type SecretKey =
   | "WHATSAPP_PHONE_ID"
   | "WHATSAPP_TEMPLATE_NAME"
   | "WHATSAPP_TEMPLATE_LANG"
-  | "WEBHOOK_SECRET";
+  | "WEBHOOK_SECRET"
+  | "PRICE_SEARCH_API_KEY";
 
 export interface SecretStatus {
   set: boolean;

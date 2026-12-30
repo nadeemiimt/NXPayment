@@ -40,7 +40,7 @@ function hasColumn(database: Db, table: string, column: string): boolean {
   return cols.some((c) => c.name === column);
 }
 
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 
 function hasTable(database: Db, name: string): boolean {
   return !!database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
@@ -318,6 +318,13 @@ function migrate(database: Db) {
       key_hash TEXT NOT NULL,
       created_at TEXT NOT NULL,
       revoked_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS price_compare_settings (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      enabled INTEGER NOT NULL DEFAULT 0,
+      provider TEXT NOT NULL DEFAULT 'serpapi',
+      updated_at TEXT NOT NULL
     );
   `);
 

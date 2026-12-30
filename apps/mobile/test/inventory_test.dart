@@ -95,6 +95,41 @@ MockClient shopClient({
     if (req.url.path == '/api/merchant/locations') {
       return json({'locations': <Object>[], 'shopId': 'shop_1'});
     }
+    if (req.method == 'GET' && req.url.path == '/api/merchant/price-compare/settings') {
+      return json({
+        'settings': {
+          'enabled': false,
+          'provider': 'serpapi',
+          'keySet': false,
+          'keyLast4': null,
+          'ready': false,
+        },
+      });
+    }
+    if (req.method == 'GET' && req.url.path.endsWith('/price-compare')) {
+      return json({
+        'compare': {
+          'state': 'off',
+          'message':
+              'Web price check is off. Turn it on and save a search provider and key to compare this item with public prices.',
+          'itemId': 'inv_soap',
+          'itemName': 'Neem soap',
+          'shopPricePaise': 500,
+          'unitLabel': 'piece',
+          'query': 'Neem soap',
+          'prices': <Object>[],
+          'typicalPaise': null,
+          'verdict': null,
+          'settings': {
+            'enabled': false,
+            'provider': 'serpapi',
+            'keySet': false,
+            'keyLast4': null,
+            'ready': false,
+          },
+        },
+      });
+    }
     if (req.method == 'GET' && req.url.path == '/api/merchant/inventory') {
       return json({
         'items': items,
@@ -251,5 +286,110 @@ void main() {
     expect(find.byKey(const Key('saved-bill-check')), findsOneWidget);
     expect(find.textContaining('does not match the initial purchase of ₹200.00'), findsOneWidget);
     expect(find.text('Batch image'), findsOneWidget);
+  });
+
+  testWidgets('compare shows the off state until a key is saved', (tester) async {
+    await setSize(tester, const Size(390, 844));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: InventoryScreen(
+          api: NxApi(owner, client: shopClient(items: [soap()])),
+          onLoggedOut: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Web price check'), findsOneWidget);
+    expect(find.textContaining('Off until this shop turns it on'), findsOneWidget);
+    await tester.tap(find.byType(PopupMenuButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Compare'));
+    await tester.pumpAndSettle();
+    expect(find.text('Web prices for Neem soap'), findsOneWidget);
+    expect(find.byKey(const Key('price-compare-off')), findsOneWidget);
+    expect(find.textContaining('Your selling price ₹5.00 per piece'), findsOneWidget);
+  });
+
+  testWidgets('compare lists public prices and says the shop is higher', (tester) async {
+    await setSize(tester, const Size(820, 1180));
+    final client = MockClient((req) async {
+      if (req.url.path == '/api/merchant/shops') {
+        return json({
+          'shops': [
+            {'id': 'shop_1', 'name': 'Main', 'businessType': 'retail'},
+          ],
+          'activeShopId': 'shop_1',
+        });
+      }
+      if (req.url.path == '/api/merchant/locations') {
+        return json({'locations': <Object>[], 'shopId': 'shop_1'});
+      }
+      if (req.method == 'GET' && req.url.path == '/api/merchant/inventory') {
+        return json({
+          'items': [soap()],
+          'shopId': 'shop_1',
+          'page': 1,
+          'pageSize': 25,
+          'total': 1,
+          'totalPages': 1,
+        });
+      }
+      if (req.method == 'GET' && req.url.path == '/api/merchant/price-compare/settings') {
+        return json({
+          'settings': {
+            'enabled': true,
+            'provider': 'serpapi',
+            'keySet': true,
+            'keyLast4': 'key1',
+            'ready': true,
+          },
+        });
+      }
+      if (req.method == 'GET' && req.url.path.endsWith('/price-compare')) {
+        return json({
+          'compare': {
+            'state': 'live',
+            'message': 'Your price is higher than these public prices.',
+            'itemId': 'inv_soap',
+            'itemName': 'Neem soap',
+            'shopPricePaise': 500,
+            'unitLabel': 'piece',
+            'query': 'Neem soap',
+            'prices': [
+              {'source': 'BigBasket', 'title': 'Neem soap 100g', 'pricePaise': 400, 'url': null},
+              {'source': 'Amazon', 'title': 'Neem soap', 'pricePaise': 450, 'url': null},
+            ],
+            'typicalPaise': 425,
+            'verdict': 'higher',
+            'settings': {
+              'enabled': true,
+              'provider': 'serpapi',
+              'keySet': true,
+              'keyLast4': 'key1',
+              'ready': true,
+            },
+          },
+        });
+      }
+      return json({'message': 'unexpected ${req.method} ${req.url.path}'}, 500);
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: InventoryScreen(
+          api: NxApi(owner, client: client),
+          onLoggedOut: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(PopupMenuButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Compare'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('price-compare-verdict')), findsOneWidget);
+    expect(find.text('Your price is higher than these public prices.'), findsOneWidget);
+    expect(find.text('BigBasket'), findsOneWidget);
+    expect(find.text('Amazon'), findsOneWidget);
+    expect(find.text('₹4.00'), findsOneWidget);
   });
 }

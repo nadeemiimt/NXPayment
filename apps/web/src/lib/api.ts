@@ -260,6 +260,35 @@ export interface InventoryPage {
   totalPages: number;
 }
 
+export interface PriceCompareSettings {
+  enabled: boolean;
+  provider: "serpapi" | "serper" | "brave";
+  keySet: boolean;
+  keyLast4: string | null;
+  ready: boolean;
+}
+
+export interface PublicPrice {
+  source: string;
+  title: string;
+  pricePaise: number;
+  url: string | null;
+}
+
+export interface PriceCompare {
+  state: "off" | "live" | "error";
+  message: string;
+  itemId: string;
+  itemName: string;
+  shopPricePaise: number | null;
+  unitLabel: string;
+  query: string;
+  prices: PublicPrice[];
+  typicalPaise: number | null;
+  verdict: "higher" | "lower" | "same" | null;
+  settings: PriceCompareSettings;
+}
+
 export interface StorageSettings {
   mode: StorageMode;
   secondaryPath: string | null;
@@ -817,6 +846,20 @@ export const api = {
     request<{ insights: Insights }>(
       `/api/merchant/insights${shopId ? `?shopId=${encodeURIComponent(shopId)}` : ""}`
     ),
+
+  getPriceCompareSettings: () =>
+    request<{ settings: PriceCompareSettings }>("/api/merchant/price-compare/settings"),
+  updatePriceCompareSettings: (body: {
+    enabled?: boolean;
+    provider?: PriceCompareSettings["provider"];
+    apiKey?: string | null;
+  }) =>
+    request<{ settings: PriceCompareSettings }>("/api/merchant/price-compare/settings", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  compareItemPrice: (id: string) =>
+    request<{ compare: PriceCompare }>(`/api/merchant/inventory/${id}/price-compare`),
 
   listDisplaySessions: () =>
     request<{ sessions: DisplaySession[] }>("/api/merchant/display-sessions"),

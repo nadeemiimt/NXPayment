@@ -11,6 +11,7 @@ import { displayRoutes } from "./routes/display.js";
 import { loyaltyRoutes } from "./routes/loyalty.js";
 import { merchantRoutes } from "./routes/merchant.js";
 import { paymentRoutes } from "./routes/payments.js";
+import { priceCompareRoutes } from "./routes/price-compare.js";
 import { receiptRoutes } from "./routes/receipts.js";
 import { reportRoutes } from "./routes/reports.js";
 import { shopRoutes } from "./routes/shops.js";
@@ -101,6 +102,7 @@ export async function buildApp(opts?: {
   await app.register(withAccess("agent", agentRoutes));
   await app.register(withAccess("owner", storageRoutes));
   await app.register(withAccess("owner", shopRoutes));
+  await app.register(withAccess("owner", priceCompareRoutes));
   await app.register(withAccess("staff", displayRoutes));
   await app.register(withAccess("owner", reportRoutes));
   await app.register(withAccess("staff", receiptRoutes));

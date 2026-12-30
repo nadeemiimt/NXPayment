@@ -108,6 +108,21 @@ class NxApi {
     return InventoryItem.fromJson(body['item'] as Map<String, dynamic>);
   }
 
+  Future<PriceCompareSettings> priceCompareSettings() async {
+    final body = await _get('/api/merchant/price-compare/settings');
+    return PriceCompareSettings.fromJson(body['settings'] as Map<String, dynamic>);
+  }
+
+  Future<PriceCompareSettings> updatePriceCompareSettings(Map<String, dynamic> data) async {
+    final body = await _putJson('/api/merchant/price-compare/settings', data);
+    return PriceCompareSettings.fromJson(body['settings'] as Map<String, dynamic>);
+  }
+
+  Future<PriceCompare> compareItemPrice(String id) async {
+    final body = await _get('/api/merchant/inventory/$id/price-compare', timeout: const Duration(seconds: 25));
+    return PriceCompare.fromJson(body['compare'] as Map<String, dynamic>);
+  }
+
   Future<InventoryItem> createInventory(Map<String, dynamic> data) async {
     final body = await _post('/api/merchant/inventory', data);
     return InventoryItem.fromJson(body['item'] as Map<String, dynamic>);
@@ -166,8 +181,8 @@ class NxApi {
 
   Map<String, String> get _auth => {'Authorization': 'Bearer ${session.token}'};
 
-  Future<Map<String, dynamic>> _get(String path) =>
-      _send(_client.get(Uri.parse('${session.baseUrl}$path'), headers: _auth));
+  Future<Map<String, dynamic>> _get(String path, {Duration? timeout}) =>
+      _send(_client.get(Uri.parse('${session.baseUrl}$path'), headers: _auth), timeout: timeout);
 
   Future<Map<String, dynamic>> _post(String path, Map<String, dynamic> data) => _send(
         _client.post(
@@ -188,10 +203,11 @@ class NxApi {
   static Future<Map<String, dynamic>> _send(
     Future<http.Response> request, {
     bool loggingIn = false,
+    Duration? timeout,
   }) async {
     final http.Response res;
     try {
-      res = await request.timeout(_timeout);
+      res = await request.timeout(timeout ?? _timeout);
     } on Exception {
       throw ApiFailure('Could not reach the shop computer. Check the address and the Wi-Fi.');
     }

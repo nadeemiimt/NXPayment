@@ -26,6 +26,13 @@ class _InventoryScreenState extends State<InventoryScreen> {
   List<LocationInfo> _locations = [];
   List<InventoryItem> _items = [];
   InventoryItem? _checking;
+  InventoryItem? _comparing;
+  PriceCompare? _compare;
+  PriceCompareSettings? _priceSettings;
+  bool _compareLoading = false;
+  bool _priceEnabled = false;
+  String _priceProvider = 'serpapi';
+  final _priceKey = TextEditingController();
   List<int>? _billBytes;
   List<int>? _batchBytes;
   String? _error;
@@ -41,6 +48,12 @@ class _InventoryScreenState extends State<InventoryScreen> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _priceKey.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -61,6 +74,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
       }
       final page = await widget.api.inventory(shopId: shop.id, page: _page, q: _search);
       final locations = _owner ? await widget.api.locations(shop.id) : <LocationInfo>[];
+      final priceSettings = await widget.api.priceCompareSettings();
       if (!mounted) return;
       setState(() {
         _shop = shop;
@@ -68,6 +82,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
         _totalPages = page.totalPages;
         _total = page.total;
         _locations = locations;
+        _priceSettings = priceSettings;
+        _priceEnabled = priceSettings.enabled;
+        _priceProvider = priceSettings.provider;
         _error = null;
         _loading = false;
         if (_checking != null) {
@@ -107,9 +124,58 @@ class _InventoryScreenState extends State<InventoryScreen> {
     if (saved == true) await _load();
   }
 
+  Future<void> _openCompare(InventoryItem item) async {
+    setState(() {
+      _comparing = item;
+      _checking = null;
+      _compare = null;
+      _compareLoading = true;
+    });
+    try {
+      final compare = await widget.api.compareItemPrice(item.id);
+      if (!mounted) return;
+      setState(() {
+        _compare = compare;
+        _compareLoading = false;
+      });
+    } on LoggedOut {
+      widget.onLoggedOut();
+    } on Object catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.toString();
+          _compareLoading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _savePriceSettings() async {
+    try {
+      final saved = await widget.api.updatePriceCompareSettings({
+        'enabled': _priceEnabled,
+        'provider': _priceProvider,
+        if (_priceKey.text.trim().isNotEmpty) 'apiKey': _priceKey.text.trim(),
+      });
+      _priceKey.clear();
+      if (!mounted) return;
+      setState(() {
+        _priceSettings = saved;
+        _priceEnabled = saved.enabled;
+        _priceProvider = saved.provider;
+      });
+    } on LoggedOut {
+      widget.onLoggedOut();
+    } on Object catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    }
+  }
+
   Future<void> _checkBill(InventoryItem item) async {
     setState(() {
       _checking = item;
+      _comparing = null;
+      _compare = null;
       _billBytes = null;
       _batchBytes = null;
     });
@@ -134,6 +200,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
     final wide = width >= 900;
     final list = _listPane();
     final check = _checking == null ? null : _checkPane(_checking!);
+    final compare = _comparing == null ? null : _comparePane(_comparing!);
+    final side = compare ?? check;
 
     return Scaffold(
       appBar: AppBar(
@@ -153,18 +221,18 @@ class _InventoryScreenState extends State<InventoryScreen> {
           : null,
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : wide && check != null
+          : wide && side != null
               ? Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(child: list),
                     const VerticalDivider(width: 1),
-                    SizedBox(width: width >= 1200 ? 420 : 360, child: check),
+                    SizedBox(width: width >= 1200 ? 420 : 360, child: side),
                   ],
                 )
               : Column(
                   children: [
-                    if (check != null) check,
+                    if (side != null) side,
                     Expanded(child: list),
                   ],
                 ),
@@ -191,6 +259,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
           ),
           const SizedBox(height: 8),
           Text('$_total items · page $_page/$_totalPages'),
+          const SizedBox(height: 12),
+          _priceSetup(),
           if (_error != null) ...[
             const SizedBox(height: 8),
             Text(_error!, style: const TextStyle(color: Color(0xFF9B2C2C))),
@@ -247,18 +317,118 @@ class _InventoryScreenState extends State<InventoryScreen> {
           ].join(' · '),
         ),
         isThreeLine: _owner && item.billCheck != null,
-        trailing: _owner
-            ? PopupMenuButton<String>(
+        trailing: PopupMenuButton<String>(
                 onSelected: (value) {
+                  if (value == 'compare') _openCompare(item);
                   if (value == 'check') _checkBill(item);
                   if (value == 'edit') _openForm(item);
                 },
                 itemBuilder: (_) => [
-                  if (item.hasPurchaseBill) const PopupMenuItem(value: 'check', child: Text('Check bill')),
-                  const PopupMenuItem(value: 'edit', child: Text('Edit')),
+                  const PopupMenuItem(value: 'compare', child: Text('Compare')),
+                  if (_owner && item.hasPurchaseBill) const PopupMenuItem(value: 'check', child: Text('Check bill')),
+                  if (_owner) const PopupMenuItem(value: 'edit', child: Text('Edit')),
                 ],
-              )
-            : null,
+              ),
+      ),
+    );
+  }
+
+  Widget _priceSetup() {
+    final settings = _priceSettings;
+    if (!_owner) {
+      if (settings?.ready == true) return const SizedBox.shrink();
+      return const Text(
+        'Web price check is off. The owner turns it on and saves a search provider and key.',
+        key: Key('price-compare-off'),
+      );
+    }
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Web price check', style: TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 4),
+            const Text('Off until this shop turns it on and saves a search provider key.'),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Compare selling prices with the public web'),
+              value: _priceEnabled,
+              onChanged: (value) => setState(() => _priceEnabled = value),
+            ),
+            InputDecorator(
+              decoration: const InputDecoration(labelText: 'Search provider', border: OutlineInputBorder()),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  isExpanded: true,
+                  value: _priceProvider,
+                  items: const [
+                    DropdownMenuItem(value: 'serpapi', child: Text('SerpAPI')),
+                    DropdownMenuItem(value: 'serper', child: Text('Serper')),
+                    DropdownMenuItem(value: 'brave', child: Text('Brave')),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) setState(() => _priceProvider = value);
+                  },
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _priceKey,
+              obscureText: true,
+              decoration: InputDecoration(
+                labelText: 'Provider key',
+                hintText: settings?.keySet == true ? 'Saved · ends ${settings?.keyLast4 ?? ''}' : 'Paste the key',
+                border: const OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 8),
+            FilledButton(onPressed: _savePriceSettings, child: const Text('Save')),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _comparePane(InventoryItem item) {
+    final compare = _compare;
+    return Material(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        shrinkWrap: true,
+        children: [
+          Text('Web prices for ${item.name}', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          Text(
+            'Your selling price ${rupeesLabel(compare?.shopPricePaise ?? item.unitPricePaise)} per ${compare?.unitLabel ?? (item.saleMode == 'weight' ? item.weightUnit ?? 'unit' : 'piece')}.',
+          ),
+          if (_compareLoading) const Padding(padding: EdgeInsets.only(top: 12), child: Text('Looking up public prices…')),
+          if (compare != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              compare.message,
+              key: Key(compare.state == 'off' ? 'price-compare-off' : 'price-compare-verdict'),
+            ),
+            ...compare.prices.map(
+              (price) => ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(price.source),
+                subtitle: Text(price.title),
+                trailing: Text(rupeesLabel(price.pricePaise)),
+              ),
+            ),
+          ],
+          TextButton(
+            onPressed: () => setState(() {
+              _comparing = null;
+              _compare = null;
+            }),
+            child: const Text('Close'),
+          ),
+        ],
       ),
     );
   }

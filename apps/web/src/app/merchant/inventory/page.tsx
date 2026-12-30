@@ -16,6 +16,7 @@ import {
 import { formatInr } from "@/lib/utils";
 import { useRole } from "@/components/auth-gate";
 import { InventoryPhotoField } from "@/components/inventory-photo-field";
+import { PriceComparePanel, PriceCompareSetup } from "@/components/price-compare";
 import { SellDialog } from "@/components/sell-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -54,6 +55,7 @@ export default function InventoryPage() {
   const [editing, setEditing] = useState<InventoryItem | null>(null);
   const [selling, setSelling] = useState<InventoryItem | null>(null);
   const [checking, setChecking] = useState<InventoryItem | null>(null);
+  const [comparing, setComparing] = useState<InventoryItem | null>(null);
   const [formOpen, setFormOpen] = useState(false);
 
   const [name, setName] = useState("");
@@ -213,6 +215,8 @@ export default function InventoryPage() {
         Tap Sell to show a UPI QR for an item. Stock goes down when the sale is paid.
       </p>
       {error && <p className="mt-3 text-sm text-[#9B2C2C]">{error}</p>}
+
+      <PriceCompareSetup owner={owner} />
 
       {owner && !formOpen && (
         <Button className="mt-6" type="button" onClick={() => setFormOpen(true)}>
@@ -459,6 +463,13 @@ export default function InventoryPage() {
         </div>
       </form>}
 
+      {comparing && (
+        <PriceComparePanel
+          item={comparing}
+          onClose={() => setComparing(null)}
+        />
+      )}
+
       {owner && checking && (
         <section className="mt-6 max-w-3xl rounded-2xl border border-[var(--nx-line)] bg-white/60 p-5">
           <h2 className="font-display text-xl">Check purchase bill for {checking.name}</h2>
@@ -598,6 +609,18 @@ export default function InventoryPage() {
                   >
                     {item.qty <= 0 ? "Out" : "Sell"}
                   </Button>
+                  <button
+                    type="button"
+                    className="ml-3 text-[var(--nx-accent)] underline"
+                    onClick={() => {
+                      setComparing(item);
+                      setChecking(null);
+                      setFormOpen(false);
+                      resetForm();
+                    }}
+                  >
+                    Compare
+                  </button>
                   {owner && (
                     <>
                       {item.hasPurchaseBill && (
