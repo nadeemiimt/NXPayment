@@ -16,6 +16,7 @@ export const mockEnv = (base) => ({
   GOOGLE_TOKEN_URL: `${base}/google/token`,
   GMAIL_API_URL: `${base}/gmail`,
   META_GRAPH_URL: `${base}/meta`,
+  GEMINI_API_URL: `${base}/gemini`,
 });
 
 const b64 = (s) => Buffer.from(s, "utf8").toString("base64url");
@@ -112,6 +113,31 @@ export function startMockProviders(port = 0) {
       }
       sent.push(JSON.parse(raw));
       return json(200, { messages: [{ id: `wamid.${sent.length}` }] });
+    }
+
+    if (path.startsWith("/gemini/models/") && path.endsWith(":generateContent")) {
+      if (!req.headers["x-goog-api-key"] && !url.searchParams.get("key")) return json(401, { error: "missing_key" });
+      const body = raw ? JSON.parse(raw) : {};
+      if (!body.tools?.some((tool) => tool.google_search)) return json(400, { error: "missing_search_tool" });
+      return json(200, {
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    prices: [
+                      { source: "BigBasket", title: "Neem soap 100g", priceRupees: 4 },
+                      { source: "Amazon", title: "Neem soap", priceRupees: 4.5 },
+                      { source: "Flipkart", title: "Neem soap pack", priceRupees: 6 },
+                    ],
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      });
     }
 
     json(404, { error: "unknown_path" });

@@ -75,4 +75,6 @@ export const config = {
   googleTokenUrl: process.env.GOOGLE_TOKEN_URL ?? "https://oauth2.googleapis.com/token",
   gmailApiUrl: process.env.GMAIL_API_URL ?? "https://gmail.googleapis.com/gmail/v1",
   metaGraphUrl: process.env.META_GRAPH_URL ?? "https://graph.facebook.com/v21.0",
+  geminiApiUrl: process.env.GEMINI_API_URL ?? "https://generativelanguage.googleapis.com/v1beta",
+  geminiModel: process.env.GEMINI_MODEL ?? "gemini-2.5-flash",
 };

@@ -21,6 +21,7 @@ for (const key of [
   "WEBHOOK_SECRET",
   "ADMIN_TOKEN",
   "SECRETS_KEY",
+  "PRICE_COMPARE_API_KEY",
 ]) {
   delete process.env[key];
 }

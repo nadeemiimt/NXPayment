@@ -111,6 +111,92 @@ class InventoryItem {
   }
 }
 
+class PriceCompareSettings {
+  const PriceCompareSettings({
+    required this.enabled,
+    required this.keySet,
+    required this.ready,
+    this.keyLast4,
+  });
+
+  final bool enabled;
+  final bool keySet;
+  final bool ready;
+  final String? keyLast4;
+
+  factory PriceCompareSettings.fromJson(Map<String, dynamic> json) => PriceCompareSettings(
+        enabled: json['enabled'] == true,
+        keySet: json['keySet'] == true,
+        ready: json['ready'] == true,
+        keyLast4: json['keyLast4'] as String?,
+      );
+}
+
+class PublicPrice {
+  const PublicPrice({
+    required this.source,
+    required this.title,
+    required this.pricePaise,
+    this.url,
+  });
+
+  final String source;
+  final String title;
+  final int pricePaise;
+  final String? url;
+
+  factory PublicPrice.fromJson(Map<String, dynamic> json) => PublicPrice(
+        source: json['source'] as String? ?? 'Web',
+        title: json['title'] as String? ?? '',
+        pricePaise: json['pricePaise'] as int? ?? 0,
+        url: json['url'] as String?,
+      );
+}
+
+class PriceCompare {
+  const PriceCompare({
+    required this.state,
+    required this.message,
+    required this.itemId,
+    required this.itemName,
+    required this.unitLabel,
+    required this.prices,
+    required this.settings,
+    this.shopPricePaise,
+    this.typicalPaise,
+    this.verdict,
+    this.locationUsed = false,
+  });
+
+  final String state;
+  final String message;
+  final String itemId;
+  final String itemName;
+  final String unitLabel;
+  final int? shopPricePaise;
+  final List<PublicPrice> prices;
+  final int? typicalPaise;
+  final String? verdict;
+  final bool locationUsed;
+  final PriceCompareSettings settings;
+
+  factory PriceCompare.fromJson(Map<String, dynamic> json) => PriceCompare(
+        state: json['state'] as String? ?? 'off',
+        message: json['message'] as String? ?? '',
+        itemId: json['itemId'] as String? ?? '',
+        itemName: json['itemName'] as String? ?? '',
+        unitLabel: json['unitLabel'] as String? ?? 'piece',
+        shopPricePaise: json['shopPricePaise'] as int?,
+        prices: (json['prices'] as List<dynamic>? ?? [])
+            .map((e) => PublicPrice.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        typicalPaise: json['typicalPaise'] as int?,
+        verdict: json['verdict'] as String?,
+        locationUsed: json['locationUsed'] == true,
+        settings: PriceCompareSettings.fromJson(json['settings'] as Map<String, dynamic>? ?? {}),
+      );
+}
+
 class InventoryPage {
   const InventoryPage({
     required this.items,
