@@ -114,21 +114,18 @@ class InventoryItem {
 class PriceCompareSettings {
   const PriceCompareSettings({
     required this.enabled,
-    required this.provider,
     required this.keySet,
     required this.ready,
     this.keyLast4,
   });
 
   final bool enabled;
-  final String provider;
   final bool keySet;
   final bool ready;
   final String? keyLast4;
 
   factory PriceCompareSettings.fromJson(Map<String, dynamic> json) => PriceCompareSettings(
         enabled: json['enabled'] == true,
-        provider: json['provider'] as String? ?? 'serpapi',
         keySet: json['keySet'] == true,
         ready: json['ready'] == true,
         keyLast4: json['keyLast4'] as String?,
@@ -168,6 +165,7 @@ class PriceCompare {
     this.shopPricePaise,
     this.typicalPaise,
     this.verdict,
+    this.locationUsed = false,
   });
 
   final String state;
@@ -179,6 +177,7 @@ class PriceCompare {
   final List<PublicPrice> prices;
   final int? typicalPaise;
   final String? verdict;
+  final bool locationUsed;
   final PriceCompareSettings settings;
 
   factory PriceCompare.fromJson(Map<String, dynamic> json) => PriceCompare(
@@ -193,6 +192,7 @@ class PriceCompare {
             .toList(),
         typicalPaise: json['typicalPaise'] as int?,
         verdict: json['verdict'] as String?,
+        locationUsed: json['locationUsed'] == true,
         settings: PriceCompareSettings.fromJson(json['settings'] as Map<String, dynamic>? ?? {}),
       );
 }

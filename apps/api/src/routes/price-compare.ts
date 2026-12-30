@@ -23,7 +23,6 @@ export async function priceCompareRoutes(app: FastifyInstance) {
     const parsed = z
       .object({
         enabled: z.boolean().optional(),
-        provider: z.string().optional(),
         apiKey: z.string().max(256).nullable().optional(),
       })
       .safeParse(req.body ?? {});
@@ -38,10 +37,19 @@ export async function priceCompareRoutes(app: FastifyInstance) {
     }
   });
 
-  app.get("/api/merchant/inventory/:id/price-compare", STAFF, async (req, reply) => {
+  app.post("/api/merchant/inventory/:id/price-compare", STAFF, async (req, reply) => {
     const { id } = req.params as { id: string };
+    const parsed = z
+      .object({
+        latitude: z.number().min(-90).max(90).optional(),
+        longitude: z.number().min(-180).max(180).optional(),
+      })
+      .safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "invalid_body", details: parsed.error.flatten() });
+    }
     try {
-      const compare = await compareItemPrice(id);
+      const compare = await compareItemPrice(id, parsed.data);
       return {
         compare: {
           ...compare,

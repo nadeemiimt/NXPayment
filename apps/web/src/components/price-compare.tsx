@@ -11,11 +11,16 @@ import { formatInr } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-const PROVIDERS: Array<{ id: PriceCompareSettings["provider"]; label: string }> = [
-  { id: "serpapi", label: "SerpAPI" },
-  { id: "serper", label: "Serper" },
-  { id: "brave", label: "Brave" },
-];
+function readDeviceLocation(): Promise<{ latitude: number; longitude: number } | null> {
+  if (typeof navigator === "undefined" || !navigator.geolocation) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
+      () => resolve(null),
+      { enableHighAccuracy: false, timeout: 8000, maximumAge: 60_000 }
+    );
+  });
+}
 
 export function PriceCompareSetup({
   owner,
@@ -26,7 +31,6 @@ export function PriceCompareSetup({
 }) {
   const [settings, setSettings] = useState<PriceCompareSettings | null>(null);
   const [enabled, setEnabled] = useState(false);
-  const [provider, setProvider] = useState<PriceCompareSettings["provider"]>("serpapi");
   const [apiKey, setApiKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
@@ -35,7 +39,6 @@ export function PriceCompareSetup({
   const apply = (next: PriceCompareSettings) => {
     setSettings(next);
     setEnabled(next.enabled);
-    setProvider(next.provider);
     onReady?.(next.ready);
   };
 
@@ -50,7 +53,7 @@ export function PriceCompareSetup({
     if (settings?.ready) return null;
     return (
       <p className="mt-4 max-w-2xl text-sm text-[var(--nx-muted)]" data-testid="price-compare-off">
-        Web price check is off. The owner turns it on and saves a search provider and key.
+        Web price check is off. The owner turns it on and saves a Gemini key.
       </p>
     );
   }
@@ -59,7 +62,7 @@ export function PriceCompareSetup({
     <section className="mt-6 max-w-2xl rounded-2xl border border-[var(--nx-line)] bg-white/60 p-5">
       <h2 className="font-display text-xl">Web price check</h2>
       <p className="mt-2 text-sm text-[var(--nx-muted)]">
-        Off until this shop turns it on and saves a search provider key. NXPayment does not look up public prices before that.
+        Off until this shop turns it on and saves a Gemini key. NXPayment does not look up public prices before that.
       </p>
       {error && <p className="mt-2 text-sm text-[#9B2C2C]">{error}</p>}
       <label className="mt-4 flex items-center gap-3 text-sm font-medium">
@@ -71,33 +74,17 @@ export function PriceCompareSetup({
         />
         Compare selling prices with the public web
       </label>
-      <div className="mt-4 grid gap-3 sm:grid-cols-2">
-        <label className="block text-sm font-medium">
-          Search provider
-          <select
-            className="mt-1.5 flex h-11 w-full rounded-md border border-[var(--nx-line)] bg-white/80 px-3 font-normal"
-            value={provider}
-            onChange={(e) => setProvider(e.target.value as PriceCompareSettings["provider"])}
-          >
-            {PROVIDERS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="block text-sm font-medium">
-          Provider key
-          <Input
-            className="mt-1.5"
-            type="password"
-            autoComplete="off"
-            value={apiKey}
-            onChange={(e) => setApiKey(e.target.value)}
-            placeholder={settings?.keySet ? `Saved · ends ${settings.keyLast4 ?? ""}` : "Paste the key"}
-          />
-        </label>
-      </div>
+      <label className="mt-4 block text-sm font-medium">
+        Gemini key
+        <Input
+          className="mt-1.5"
+          type="password"
+          autoComplete="off"
+          value={apiKey}
+          onChange={(e) => setApiKey(e.target.value)}
+          placeholder={settings?.keySet ? `Saved · ends ${settings.keyLast4 ?? ""}` : "Paste the key"}
+        />
+      </label>
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <Button
           type="button"
@@ -109,7 +96,6 @@ export function PriceCompareSetup({
             try {
               const r = await api.updatePriceCompareSettings({
                 enabled,
-                provider,
                 apiKey: apiKey.trim() ? apiKey.trim() : undefined,
               });
               setApiKey("");
@@ -140,15 +126,33 @@ export function PriceComparePanel({
   const [compare, setCompare] = useState<PriceCompare | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [askingLocation, setAskingLocation] = useState(true);
 
   useEffect(() => {
+    let cancelled = false;
     setLoading(true);
+    setAskingLocation(true);
     setError(null);
-    api
-      .compareItemPrice(item.id)
-      .then((r) => setCompare(r.compare))
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
+    (async () => {
+      const settings = await api.getPriceCompareSettings();
+      const location = settings.settings.ready ? await readDeviceLocation() : null;
+      if (cancelled) return;
+      setAskingLocation(false);
+      const r = await api.compareItemPrice(item.id, location);
+      if (!cancelled) setCompare(r.compare);
+    })()
+      .catch((e) => {
+        if (!cancelled) setError(e instanceof Error ? e.message : "Could not look up public prices.");
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setAskingLocation(false);
+          setLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [item.id]);
 
   const unit = compare?.unitLabel ?? (item.saleMode === "weight" ? item.weightUnit ?? "unit" : "piece");
@@ -156,7 +160,11 @@ export function PriceComparePanel({
   return (
     <section className="mt-6 max-w-3xl rounded-2xl border border-[var(--nx-line)] bg-white/60 p-5" data-testid="price-compare">
       <h2 className="font-display text-xl">Web prices for {item.name}</h2>
-      {loading && <p className="mt-2 text-sm text-[var(--nx-muted)]">Looking up public prices…</p>}
+      {loading && (
+        <p className="mt-2 text-sm text-[var(--nx-muted)]">
+          {askingLocation ? "Asking for this device’s location…" : "Looking up public prices…"}
+        </p>
+      )}
       {error && <p className="mt-2 text-sm text-[#9B2C2C]">{error}</p>}
       {compare && (
         <>

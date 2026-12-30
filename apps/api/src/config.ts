@@ -75,7 +75,6 @@ export const config = {
   googleTokenUrl: process.env.GOOGLE_TOKEN_URL ?? "https://oauth2.googleapis.com/token",
   gmailApiUrl: process.env.GMAIL_API_URL ?? "https://gmail.googleapis.com/gmail/v1",
   metaGraphUrl: process.env.META_GRAPH_URL ?? "https://graph.facebook.com/v21.0",
-  serpapiUrl: process.env.SERPAPI_URL ?? "https://serpapi.com/search.json",
-  serperUrl: process.env.SERPER_URL ?? "https://google.serper.dev/shopping",
-  braveSearchUrl: process.env.BRAVE_SEARCH_URL ?? "https://api.search.brave.com/res/v1/web/search",
+  geminiApiUrl: process.env.GEMINI_API_URL ?? "https://generativelanguage.googleapis.com/v1beta",
+  geminiModel: process.env.GEMINI_MODEL ?? "gemini-2.5-flash",
 };

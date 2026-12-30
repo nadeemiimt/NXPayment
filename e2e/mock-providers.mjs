@@ -16,9 +16,7 @@ export const mockEnv = (base) => ({
   GOOGLE_TOKEN_URL: `${base}/google/token`,
   GMAIL_API_URL: `${base}/gmail`,
   META_GRAPH_URL: `${base}/meta`,
-  SERPAPI_URL: `${base}/serpapi/search.json`,
-  SERPER_URL: `${base}/serper/shopping`,
-  BRAVE_SEARCH_URL: `${base}/brave/search`,
+  GEMINI_API_URL: `${base}/gemini`,
 });
 
 const b64 = (s) => Buffer.from(s, "utf8").toString("base64url");
@@ -117,33 +115,28 @@ export function startMockProviders(port = 0) {
       return json(200, { messages: [{ id: `wamid.${sent.length}` }] });
     }
 
-    if (path === "/serpapi/search.json") {
-      if (!url.searchParams.get("api_key")) return json(401, { error: "missing_key" });
+    if (path.startsWith("/gemini/models/") && path.endsWith(":generateContent")) {
+      if (!req.headers["x-goog-api-key"] && !url.searchParams.get("key")) return json(401, { error: "missing_key" });
+      const body = raw ? JSON.parse(raw) : {};
+      if (!body.tools?.some((tool) => tool.google_search)) return json(400, { error: "missing_search_tool" });
       return json(200, {
-        shopping_results: [
-          { title: "Neem soap 100g", source: "BigBasket", extracted_price: 4, link: "https://example.com/bigbasket" },
-          { title: "Neem soap", source: "Amazon", price: "₹4.50", link: "https://example.com/amazon" },
-          { title: "Neem soap pack", source: "Flipkart", extracted_price: 6, link: "https://example.com/flipkart" },
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    prices: [
+                      { source: "BigBasket", title: "Neem soap 100g", priceRupees: 4 },
+                      { source: "Amazon", title: "Neem soap", priceRupees: 4.5 },
+                      { source: "Flipkart", title: "Neem soap pack", priceRupees: 6 },
+                    ],
+                  }),
+                },
+              ],
+            },
+          },
         ],
-      });
-    }
-    if (path === "/serper/shopping") {
-      if (req.headers["x-api-key"] == null) return json(401, { error: "missing_key" });
-      return json(200, {
-        shopping: [
-          { title: "Neem soap", source: "JioMart", price: "₹7.00" },
-          { title: "Neem soap bar", source: "DMart", price: "₹8.00" },
-        ],
-      });
-    }
-    if (path === "/brave/search") {
-      if (req.headers["x-subscription-token"] == null) return json(401, { error: "missing_key" });
-      return json(200, {
-        web: {
-          results: [
-            { title: "Neem soap ₹5.00", description: "Buy online", url: "https://shop.example/soap", profile: { name: "Example Shop" } },
-          ],
-        },
       });
     }
 

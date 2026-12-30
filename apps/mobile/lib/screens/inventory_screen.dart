@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import '../models/inventory.dart';
 import '../services/api.dart';
+import '../services/location_source.dart';
 import '../services/photo_source.dart';
 import 'inventory_form_screen.dart';
 
@@ -11,11 +12,13 @@ class InventoryScreen extends StatefulWidget {
     required this.api,
     required this.onLoggedOut,
     this.photos,
+    this.location,
   });
 
   final NxApi api;
   final VoidCallback onLoggedOut;
   final PhotoSource? photos;
+  final LocationSource? location;
 
   @override
   State<InventoryScreen> createState() => _InventoryScreenState();
@@ -31,7 +34,6 @@ class _InventoryScreenState extends State<InventoryScreen> {
   PriceCompareSettings? _priceSettings;
   bool _compareLoading = false;
   bool _priceEnabled = false;
-  String _priceProvider = 'serpapi';
   final _priceKey = TextEditingController();
   List<int>? _billBytes;
   List<int>? _batchBytes;
@@ -84,7 +86,6 @@ class _InventoryScreenState extends State<InventoryScreen> {
         _locations = locations;
         _priceSettings = priceSettings;
         _priceEnabled = priceSettings.enabled;
-        _priceProvider = priceSettings.provider;
         _error = null;
         _loading = false;
         if (_checking != null) {
@@ -132,7 +133,14 @@ class _InventoryScreenState extends State<InventoryScreen> {
       _compareLoading = true;
     });
     try {
-      final compare = await widget.api.compareItemPrice(item.id);
+      final fix = _priceSettings?.ready == true
+          ? await (widget.location ?? DeviceLocationSource()).current()
+          : null;
+      final compare = await widget.api.compareItemPrice(
+        item.id,
+        latitude: fix?.latitude,
+        longitude: fix?.longitude,
+      );
       if (!mounted) return;
       setState(() {
         _compare = compare;
@@ -154,7 +162,6 @@ class _InventoryScreenState extends State<InventoryScreen> {
     try {
       final saved = await widget.api.updatePriceCompareSettings({
         'enabled': _priceEnabled,
-        'provider': _priceProvider,
         if (_priceKey.text.trim().isNotEmpty) 'apiKey': _priceKey.text.trim(),
       });
       _priceKey.clear();
@@ -162,7 +169,6 @@ class _InventoryScreenState extends State<InventoryScreen> {
       setState(() {
         _priceSettings = saved;
         _priceEnabled = saved.enabled;
-        _priceProvider = saved.provider;
       });
     } on LoggedOut {
       widget.onLoggedOut();
@@ -338,7 +344,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
     if (!_owner) {
       if (settings?.ready == true) return const SizedBox.shrink();
       return const Text(
-        'Web price check is off. The owner turns it on and saves a search provider and key.',
+        'Web price check is off. The owner turns it on and saves a Gemini key.',
         key: Key('price-compare-off'),
       );
     }
@@ -350,36 +356,18 @@ class _InventoryScreenState extends State<InventoryScreen> {
           children: [
             const Text('Web price check', style: TextStyle(fontWeight: FontWeight.w600)),
             const SizedBox(height: 4),
-            const Text('Off until this shop turns it on and saves a search provider key.'),
+            const Text('Off until this shop turns it on and saves a Gemini key.'),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Compare selling prices with the public web'),
               value: _priceEnabled,
               onChanged: (value) => setState(() => _priceEnabled = value),
             ),
-            InputDecorator(
-              decoration: const InputDecoration(labelText: 'Search provider', border: OutlineInputBorder()),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  isExpanded: true,
-                  value: _priceProvider,
-                  items: const [
-                    DropdownMenuItem(value: 'serpapi', child: Text('SerpAPI')),
-                    DropdownMenuItem(value: 'serper', child: Text('Serper')),
-                    DropdownMenuItem(value: 'brave', child: Text('Brave')),
-                  ],
-                  onChanged: (value) {
-                    if (value != null) setState(() => _priceProvider = value);
-                  },
-                ),
-              ),
-            ),
-            const SizedBox(height: 8),
             TextField(
               controller: _priceKey,
               obscureText: true,
               decoration: InputDecoration(
-                labelText: 'Provider key',
+                labelText: 'Gemini key',
                 hintText: settings?.keySet == true ? 'Saved · ends ${settings?.keyLast4 ?? ''}' : 'Paste the key',
                 border: const OutlineInputBorder(),
               ),
@@ -405,7 +393,11 @@ class _InventoryScreenState extends State<InventoryScreen> {
           Text(
             'Your selling price ${rupeesLabel(compare?.shopPricePaise ?? item.unitPricePaise)} per ${compare?.unitLabel ?? (item.saleMode == 'weight' ? item.weightUnit ?? 'unit' : 'piece')}.',
           ),
-          if (_compareLoading) const Padding(padding: EdgeInsets.only(top: 12), child: Text('Looking up public prices…')),
+          if (_compareLoading)
+            const Padding(
+              padding: EdgeInsets.only(top: 12),
+              child: Text('Asking for this device’s location, then looking up public prices…'),
+            ),
           if (compare != null) ...[
             const SizedBox(height: 8),
             Text(

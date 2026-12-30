@@ -118,8 +118,15 @@ class NxApi {
     return PriceCompareSettings.fromJson(body['settings'] as Map<String, dynamic>);
   }
 
-  Future<PriceCompare> compareItemPrice(String id) async {
-    final body = await _get('/api/merchant/inventory/$id/price-compare', timeout: const Duration(seconds: 25));
+  Future<PriceCompare> compareItemPrice(String id, {double? latitude, double? longitude}) async {
+    final body = await _post(
+      '/api/merchant/inventory/$id/price-compare',
+      {
+        if (latitude != null && longitude != null) 'latitude': latitude,
+        if (latitude != null && longitude != null) 'longitude': longitude,
+      },
+      timeout: const Duration(seconds: 25),
+    );
     return PriceCompare.fromJson(body['compare'] as Map<String, dynamic>);
   }
 
@@ -184,12 +191,13 @@ class NxApi {
   Future<Map<String, dynamic>> _get(String path, {Duration? timeout}) =>
       _send(_client.get(Uri.parse('${session.baseUrl}$path'), headers: _auth), timeout: timeout);
 
-  Future<Map<String, dynamic>> _post(String path, Map<String, dynamic> data) => _send(
+  Future<Map<String, dynamic>> _post(String path, Map<String, dynamic> data, {Duration? timeout}) => _send(
         _client.post(
           Uri.parse('${session.baseUrl}$path'),
           headers: {..._auth, 'Content-Type': 'application/json'},
           body: jsonEncode(data),
         ),
+        timeout: timeout,
       );
 
   Future<Map<String, dynamic>> _putJson(String path, Map<String, dynamic> data) => _send(

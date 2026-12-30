@@ -1,10 +1,6 @@
 import { config } from "../config.js";
 import { getInventoryItem } from "./inventory.js";
-import {
-  getPriceCompareSettings,
-  priceSearchApiKey,
-  type PriceSearchProvider,
-} from "./price-compare-settings.js";
+import { getPriceCompareSettings, priceCompareApiKey } from "./price-compare-settings.js";
 
 export interface PublicPrice {
   source: string;
@@ -15,6 +11,11 @@ export interface PublicPrice {
 
 export type PriceVerdict = "higher" | "lower" | "same";
 
+export interface PriceCompareLocation {
+  latitude: number;
+  longitude: number;
+}
+
 export interface PriceCompareDto {
   state: "off" | "live" | "error";
   message: string;
@@ -23,6 +24,7 @@ export interface PriceCompareDto {
   shopPricePaise: number | null;
   unitLabel: string;
   query: string;
+  locationUsed: boolean;
   prices: PublicPrice[];
   typicalPaise: number | null;
   verdict: PriceVerdict | null;
@@ -38,11 +40,12 @@ export function setPriceCompareFetch(fn: FetchLike | null): void {
 }
 
 const OFF_MESSAGE =
-  "Web price check is off. Turn it on and save a search provider and key to compare this item with public prices.";
+  "Web price check is off. Turn it on and save a Gemini key to compare this item with public prices.";
 
 const MAX_PRICES = 5;
+const LOCATION_UNUSED = "Location was not used.";
 
-/** Pull an Indian rupee amount out of a price string or a search snippet. */
+/** Pull an Indian rupee amount out of a price string or a model field. */
 export function parseInrPaise(raw: unknown): number | null {
   if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
     return Math.round(raw * 100);
@@ -68,6 +71,17 @@ export function searchQueryFor(item: {
 
 export function unitLabelFor(item: { saleMode: string; weightUnit: string | null }): string {
   return item.saleMode === "weight" ? item.weightUnit || "unit" : "piece";
+}
+
+export function parseLocation(input: {
+  latitude?: unknown;
+  longitude?: unknown;
+}): PriceCompareLocation | null {
+  const latitude = Number(input.latitude);
+  const longitude = Number(input.longitude);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+  if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) return null;
+  return { latitude, longitude };
 }
 
 function medianPaise(values: number[]): number | null {
@@ -109,150 +123,113 @@ function sourceName(value: unknown, fallback: string): string {
   return text.slice(0, 80) || fallback;
 }
 
-async function readJson(res: Response): Promise<unknown> {
-  if (!res.ok) throw new Error(`The search provider answered ${res.status}.`);
-  return res.json();
+function promptFor(query: string, unitLabel: string, location: PriceCompareLocation | null): string {
+  const place = location
+    ? `The shop is near latitude ${location.latitude.toFixed(5)}, longitude ${location.longitude.toFixed(5)}. Prefer public prices from shops and websites near that place.`
+    : "The device location was not available. Look up public prices for this product by name only.";
+  return [
+    "You look up current public selling prices for a shop in India.",
+    "Use Google Search through this Gemini request. Do not invent prices.",
+    "Do not scrape websites yourself beyond the search tool.",
+    place,
+    `Product: ${query}. Price is per ${unitLabel}, in Indian rupees.`,
+    'Reply with JSON only: {"prices":[{"source":"shop or site name","title":"listing name","priceRupees":12.5}]}',
+    "Give 3 to 5 current public prices for the same or a similar product.",
+  ].join("\n");
 }
 
-async function searchSerpapi(key: string, query: string): Promise<PublicPrice[]> {
-  const url = new URL(config.serpapiUrl);
-  url.searchParams.set("engine", "google_shopping");
-  url.searchParams.set("q", query);
-  url.searchParams.set("api_key", key);
-  url.searchParams.set("gl", "in");
-  url.searchParams.set("hl", "en");
-  url.searchParams.set("num", "10");
-  const body = (await readJson(
-    await fetchImpl(url, { signal: AbortSignal.timeout(15_000) })
-  )) as {
-    shopping_results?: Array<{
-      title?: string;
-      source?: string;
-      price?: string;
-      extracted_price?: number;
-      link?: string;
-    }>;
+export function parseGeminiPrices(raw: string, query: string): PublicPrice[] {
+  const start = raw.indexOf("{");
+  const end = raw.lastIndexOf("}");
+  if (start < 0 || end <= start) throw new Error("Gemini did not return public prices.");
+  let parsed: {
+    prices?: Array<{ source?: string; title?: string; priceRupees?: unknown; price?: unknown }>;
   };
-  return takePrices(
-    (body.shopping_results ?? []).flatMap((row) => {
-      const pricePaise = parseInrPaise(row.extracted_price) ?? parseInrPaise(row.price);
-      if (pricePaise == null) return [];
-      return [
-        {
-          source: sourceName(row.source, "Google Shopping"),
-          title: sourceName(row.title, query),
-          pricePaise,
-          url: typeof row.link === "string" ? row.link : null,
-        },
-      ];
-    })
-  );
-}
-
-async function searchSerper(key: string, query: string): Promise<PublicPrice[]> {
-  const body = (await readJson(
-    await fetchImpl(config.serperUrl, {
-      method: "POST",
-      headers: { "X-API-KEY": key, "Content-Type": "application/json" },
-      body: JSON.stringify({ q: query, gl: "in", hl: "en" }),
-      signal: AbortSignal.timeout(15_000),
-    })
-  )) as {
-    shopping?: Array<{ title?: string; source?: string; price?: string; link?: string }>;
-  };
-  return takePrices(
-    (body.shopping ?? []).flatMap((row) => {
-      const pricePaise = parseInrPaise(row.price);
-      if (pricePaise == null) return [];
-      return [
-        {
-          source: sourceName(row.source, "Google Shopping"),
-          title: sourceName(row.title, query),
-          pricePaise,
-          url: typeof row.link === "string" ? row.link : null,
-        },
-      ];
-    })
-  );
-}
-
-async function searchBrave(key: string, query: string): Promise<PublicPrice[]> {
-  const url = new URL(config.braveSearchUrl);
-  url.searchParams.set("q", `${query} price`);
-  url.searchParams.set("country", "IN");
-  url.searchParams.set("search_lang", "en");
-  url.searchParams.set("count", "10");
-  const body = (await readJson(
-    await fetchImpl(url, {
-      headers: { Accept: "application/json", "X-Subscription-Token": key },
-      signal: AbortSignal.timeout(15_000),
-    })
-  )) as {
-    web?: {
-      results?: Array<{
-        title?: string;
-        description?: string;
-        url?: string;
-        profile?: { name?: string };
-        meta_url?: { hostname?: string };
-      }>;
-    };
-  };
-  return takePrices(
-    (body.web?.results ?? []).flatMap((row) => {
-      const pricePaise = parseInrPaise(`${row.title ?? ""} ${row.description ?? ""}`);
-      if (pricePaise == null) return [];
-      const host = row.meta_url?.hostname || (row.url ? safeHost(row.url) : "");
-      return [
-        {
-          source: sourceName(row.profile?.name || host, "Web"),
-          title: sourceName(row.title, query),
-          pricePaise,
-          url: typeof row.url === "string" ? row.url : null,
-        },
-      ];
-    })
-  );
-}
-
-function safeHost(url: string): string {
   try {
-    return new URL(url).hostname.replace(/^www\./, "");
+    parsed = JSON.parse(raw.slice(start, end + 1)) as typeof parsed;
   } catch {
-    return "";
+    throw new Error("Gemini did not return public prices.");
   }
+  return takePrices(
+    (parsed.prices ?? []).flatMap((row) => {
+      const pricePaise = parseInrPaise(row.priceRupees) ?? parseInrPaise(row.price);
+      if (pricePaise == null) return [];
+      return [
+        {
+          source: sourceName(row.source, "Web"),
+          title: sourceName(row.title, query),
+          pricePaise,
+          url: null,
+        },
+      ];
+    })
+  );
 }
 
-async function searchPublicPrices(
-  provider: PriceSearchProvider,
+async function askGemini(
   key: string,
-  query: string
+  query: string,
+  unitLabel: string,
+  location: PriceCompareLocation | null
 ): Promise<PublicPrice[]> {
-  if (provider === "serper") return searchSerper(key, query);
-  if (provider === "brave") return searchBrave(key, query);
-  return searchSerpapi(key, query);
+  const url = `${config.geminiApiUrl}/models/${encodeURIComponent(config.geminiModel)}:generateContent`;
+  const res = await fetchImpl(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+    body: JSON.stringify({
+      contents: [{ role: "user", parts: [{ text: promptFor(query, unitLabel, location) }] }],
+      tools: [{ google_search: {} }],
+      ...(location
+        ? {
+            toolConfig: {
+              retrievalConfig: {
+                latLng: { latitude: location.latitude, longitude: location.longitude },
+              },
+            },
+          }
+        : {}),
+      generationConfig: { temperature: 0.2 },
+    }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!res.ok) throw new Error(`Gemini answered ${res.status}.`);
+  const body = (await res.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+  };
+  const text = body.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("") ?? "";
+  return parseGeminiPrices(text, query);
 }
 
-export async function compareItemPrice(itemId: string): Promise<PriceCompareDto> {
+function withLocationNote(message: string, locationUsed: boolean): string {
+  return locationUsed ? message : `${message} ${LOCATION_UNUSED}`;
+}
+
+export async function compareItemPrice(
+  itemId: string,
+  locationInput: { latitude?: unknown; longitude?: unknown } = {}
+): Promise<PriceCompareDto> {
   const item = getInventoryItem(itemId);
   if (!item) throw Object.assign(new Error("Item not found"), { statusCode: 404 });
 
   const settings = getPriceCompareSettings();
   const unitLabel = unitLabelFor(item);
   const query = searchQueryFor(item);
+  const location = parseLocation(locationInput);
+  const locationUsed = location != null;
   const base = {
     itemId: item.id,
     itemName: item.name,
     shopPricePaise: item.unitPricePaise,
     unitLabel,
     query,
+    locationUsed,
     prices: [] as PublicPrice[],
     typicalPaise: null as number | null,
     verdict: null as PriceVerdict | null,
     settings,
   };
 
-  const key = priceSearchApiKey();
+  const key = priceCompareApiKey();
   if (!settings.enabled || !key) {
     return { ...base, state: "off", message: OFF_MESSAGE };
   }
@@ -266,12 +243,12 @@ export async function compareItemPrice(itemId: string): Promise<PriceCompareDto>
   }
 
   try {
-    const prices = await searchPublicPrices(settings.provider, key, query);
+    const prices = await askGemini(key, query, unitLabel, location);
     if (prices.length === 0) {
       return {
         ...base,
         state: "live",
-        message: "No public prices were found for this item.",
+        message: withLocationNote("No public prices were found for this item.", locationUsed),
       };
     }
     const typicalPaise = medianPaise(prices.map((p) => p.pricePaise));
@@ -279,7 +256,10 @@ export async function compareItemPrice(itemId: string): Promise<PriceCompareDto>
     return {
       ...base,
       state: "live",
-      message: verdict ? verdictMessage(verdict) : "Public prices for a similar product.",
+      message: withLocationNote(
+        verdict ? verdictMessage(verdict) : "Public prices for a similar product.",
+        locationUsed
+      ),
       prices,
       typicalPaise,
       verdict,

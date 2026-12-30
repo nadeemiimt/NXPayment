@@ -323,7 +323,7 @@ function migrate(database: Db) {
     CREATE TABLE IF NOT EXISTS price_compare_settings (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       enabled INTEGER NOT NULL DEFAULT 0,
-      provider TEXT NOT NULL DEFAULT 'serpapi',
+      provider TEXT NOT NULL DEFAULT 'gemini',
       updated_at TEXT NOT NULL
     );
   `);

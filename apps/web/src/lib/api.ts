@@ -262,7 +262,6 @@ export interface InventoryPage {
 
 export interface PriceCompareSettings {
   enabled: boolean;
-  provider: "serpapi" | "serper" | "brave";
   keySet: boolean;
   keyLast4: string | null;
   ready: boolean;
@@ -283,6 +282,7 @@ export interface PriceCompare {
   shopPricePaise: number | null;
   unitLabel: string;
   query: string;
+  locationUsed: boolean;
   prices: PublicPrice[];
   typicalPaise: number | null;
   verdict: "higher" | "lower" | "same" | null;
@@ -454,7 +454,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: init?.body ? { "Content-Type": "application/json" } : undefined,
     cache: "no-store",
-    signal: AbortSignal.timeout(20_000),
+    signal: init?.signal ?? AbortSignal.timeout(20_000),
   }).catch(() => {
     throw new Error("Could not reach NXPayment. Check that it is running.");
   });
@@ -851,15 +851,18 @@ export const api = {
     request<{ settings: PriceCompareSettings }>("/api/merchant/price-compare/settings"),
   updatePriceCompareSettings: (body: {
     enabled?: boolean;
-    provider?: PriceCompareSettings["provider"];
     apiKey?: string | null;
   }) =>
     request<{ settings: PriceCompareSettings }>("/api/merchant/price-compare/settings", {
       method: "PUT",
       body: JSON.stringify(body),
     }),
-  compareItemPrice: (id: string) =>
-    request<{ compare: PriceCompare }>(`/api/merchant/inventory/${id}/price-compare`),
+  compareItemPrice: (id: string, location?: { latitude: number; longitude: number } | null) =>
+    request<{ compare: PriceCompare }>(`/api/merchant/inventory/${id}/price-compare`, {
+      method: "POST",
+      body: JSON.stringify(location ?? {}),
+      signal: AbortSignal.timeout(30_000),
+    }),
 
   listDisplaySessions: () =>
     request<{ sessions: DisplaySession[] }>("/api/merchant/display-sessions"),
